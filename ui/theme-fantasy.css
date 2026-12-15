@@ -83,7 +83,8 @@
 
 :root[data-theme="fantasy"] ::selection { background: rgba(124,15,16,.35); }
 :root[data-theme="fantasy"] ::-webkit-scrollbar-thumb { background-color: rgba(200,180,140,.25); }
-:root[data-theme="fantasy"] ::-webkit-scrollbar-thumb:hover { background-color: rgba(200,180,140,.42); }
+:root[data-theme="fantasy"] ::-webkit-scrollbar-thumb:hover { background-color: rgba(225,205,160,.6); }
+:root[data-theme="fantasy"] ::-webkit-scrollbar-thumb:active { background-color: rgba(235,215,170,.72); }
 
 /* ---------------------------------------------------------------- title bar */
 

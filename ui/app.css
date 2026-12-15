@@ -50,7 +50,8 @@ input, textarea { font: inherit; color: inherit; }
 ::selection { background: rgba(200,159,115,.45); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: rgba(111,68,40,.22); border-radius: calc(10px * var(--round)); border: 3px solid transparent; background-clip: padding-box; }
-::-webkit-scrollbar-thumb:hover { background-color: rgba(111,68,40,.38); }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(111,68,40,.5); border-width: 2px; } /* lights up and widens a touch under the mouse */
+::-webkit-scrollbar-thumb:active { background-color: rgba(111,68,40,.6); border-width: 2px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 .paper {
@@ -1078,4 +1079,4 @@ input::-ms-reveal, input::-ms-clear { display: none; }
 .env-meta svg.env-star { fill: #c8962e; stroke: #8a6418; stroke-width: 1.2; stroke-linejoin: round; }
 
 /* keep the right-hand scrollbar a little in from the window's edge */
-.desk, .settings-view { margin-right: 14px; }
+.desk, .settings-view { margin-right: 8px; }
