@@ -135,8 +135,8 @@
   opacity: .9;
 }
 :root[data-theme="rustic"] .envelope.selected { box-shadow: var(--burnt-edge), var(--shadow-lift), 0 0 0 1.5px rgba(142,42,30,.55); }
-:root[data-theme="rustic"] .envelope.airmail {
-  border-image: repeating-linear-gradient(45deg, var(--airmail-red) 0 9px, #f1e3c2 9px 14px, var(--airmail-blue) 14px 23px, #f1e3c2 23px 28px) 5;
+:root[data-theme="rustic"] .envelope.airmail::after {
+  background: repeating-linear-gradient(-45deg, var(--airmail-red) 0 6px, #f1e3c2 6px 9px, var(--airmail-blue) 9px 15px, #f1e3c2 15px 18px);
 }
 :root[data-theme="rustic"] .env-from { color: #2a170b; }
 :root[data-theme="rustic"] .env-subject { color: #5c3f2a; }

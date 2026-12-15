@@ -189,8 +189,8 @@
     linear-gradient(to bottom left, transparent calc(50% - .8px), rgba(70,32,8,.3) 50%, transparent calc(50% + .8px)) right top / 50% 60% no-repeat;
 }
 :root[data-theme="fantasy"] .envelope.selected { box-shadow: var(--scorch), var(--shadow-lift), 0 0 0 2px #7c0f10, 0 0 0 3px #0b0908; }
-:root[data-theme="fantasy"] .envelope.airmail {
-  border-image: repeating-linear-gradient(45deg, #7a1418 0 9px, #e6d3a8 9px 14px, #1c1a18 14px 23px, #e6d3a8 23px 28px) 5;
+:root[data-theme="fantasy"] .envelope.airmail::after {
+  background: repeating-linear-gradient(-45deg, #7a1418 0 6px, #e6d3a8 6px 9px, #1c1a18 9px 15px, #e6d3a8 15px 18px);
 }
 :root[data-theme="fantasy"] .env-from { color: #1c120c; }
 :root[data-theme="fantasy"] .env-subject { color: #4a3424; }

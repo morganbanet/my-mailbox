@@ -279,10 +279,11 @@ input, textarea { font: inherit; color: inherit; }
 .envelope:nth-child(5n+4) { background: var(--grain), linear-gradient(180deg, #ece1cb, #e2d2b2); }
 .envelope:hover { transform: translateY(-1px); box-shadow: var(--shadow-lift); }
 .envelope.selected { transform: translateX(6px) rotate(-.5deg); box-shadow: var(--shadow-lift), 0 0 0 1.5px rgba(168,53,42,.45); }
-.envelope.airmail { /* starred letters travel airmail */
-  border: 5px solid transparent;
-  border-image: repeating-linear-gradient(45deg, var(--airmail-red) 0 9px, #fbf5e7 9px 14px, var(--airmail-blue) 14px 23px, #fbf5e7 23px 28px) 5;
-  padding: 8px 9px 7px 15px;
+.envelope.airmail::after { /* starred: a slim airmail ribbon down the left edge, so the text stays calm */
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 5px;
+  border-radius: calc(3px * var(--round)) 0 0 calc(3px * var(--round));
+  background: repeating-linear-gradient(-45deg, var(--airmail-red) 0 6px, #fbf5e7 6px 9px, var(--airmail-blue) 9px 15px, #fbf5e7 15px 18px);
+  pointer-events: none;
 }
 .env-from { font: 25px/1.05 var(--hand); color: #2f2118; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 4px; }
 .env-subject { grid-column: 1; font-size: 14px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
