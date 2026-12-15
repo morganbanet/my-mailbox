@@ -511,8 +511,13 @@ fn deliver_bird(app: &AppHandle, while_away: bool) {
             let _ = bird.set_position(PhysicalPosition::new(area.position.x, area.position.y));
             let _ = bird.set_size(PhysicalSize::new(area.size.width, area.size.height));
         }
+        #[cfg(not(target_os = "linux"))]
         let _ = bird.set_ignore_cursor_events(true);
         let _ = bird.show();
+        // On Linux the window only exists for real once shown (asking before then crashes),
+        // so it's made click-through right after.
+        #[cfg(target_os = "linux")]
+        let _ = bird.set_ignore_cursor_events(true);
         let _ = bird.set_always_on_top(true);
     }
     let _ = bird.emit("bird:deliver", payload);
@@ -1462,7 +1467,11 @@ fn clipboard_text() -> Res<String> {
         CloseClipboard();
         Ok(text)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        arboard::Clipboard::new().and_then(|mut c| c.get_text()).or_else(|_| Ok(String::new()))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     Ok(String::new())
 }
 
@@ -1664,7 +1673,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &MenuItem::with_id(app, "lock", "Lock the mailbox", can_lock, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &CheckMenuItem::with_id(app, "chirp", "Chirp when mail arrives", true, chirp, None::<&str>)?,
-            &CheckMenuItem::with_id(app, "autostart", "Start with Windows", true, autostart, None::<&str>)?,
+            &CheckMenuItem::with_id(app, "autostart", if cfg!(windows) { "Start with Windows" } else { "Start when I log in" }, true, autostart, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
         ],
@@ -1893,6 +1902,8 @@ fn build_bird(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             .inner_size(area.size.width as f64 / scale, area.size.height as f64 / scale);
     }
     let bird = builder.build()?;
+    // (Linux: done when it's first shown instead, see above.)
+    #[cfg(not(target_os = "linux"))]
     let _ = bird.set_ignore_cursor_events(true);
     Ok(bird)
 }
@@ -1938,6 +1949,18 @@ async fn open_attachment(state: State<'_, AppState>, folder_id: String, uid: u32
 }
 
 fn main() {
+    // Ubuntu: the courier flies in a see-through, click-through window placed over the desktop,
+    // which Wayland doesn't allow apps to do, so use X11 (XWayland, always there on Ubuntu).
+    // And some graphics drivers show WebKit windows blank unless DMA-BUF rendering is off.
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("GDK_BACKEND").is_none() {
+            std::env::set_var("GDK_BACKEND", "x11");
+        }
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+    }
     let args: Vec<String> = std::env::args().collect();
     let start_hidden = args.iter().any(|a| a == "--hidden");
     let force_demo = args.iter().any(|a| a == "--demo");

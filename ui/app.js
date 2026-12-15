@@ -8,6 +8,20 @@ import * as sfx from './sound.js';
 // Bridge to the Rust side (or a pretend one when opened in a plain browser for design work)
 // ------------------------------------------------------------------------------------------
 
+// Running on Ubuntu (or another Linux desktop)? Then speak of its keyring and login, not
+// Windows. "?linux" shows the wording in the browser preview.
+const ON_LINUX = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) || /[?&]linux\b/.test(location.search);
+if (ON_LINUX) {
+  document.documentElement.dataset.os = 'linux';
+  const say = (el, text) => { if (el) el.textContent = text; };
+  say([...document.querySelectorAll('.fineprint')].find((p) => p.textContent.includes('Credential Manager')),
+    'Your app password is kept in your system keyring. Mail goes straight between this computer and Gmail.');
+  say(document.querySelector('#lock-start-note'),
+    'With "When My Mailbox is closed" off, the key is kept in your system keyring so the mailbox opens without asking. Anyone using your account on this computer can then read it.');
+  say(document.querySelector('#set-autostart + span'), 'Start My Mailbox when I log in, so the bird can always find you');
+  say(document.querySelector('#set-perch')?.nextElementSibling, 'of the screen');
+}
+
 async function makeApi() {
   const T = window.__TAURI__;
   if (!T) return (await import('./mock.js')).mockApi();
@@ -1436,7 +1450,8 @@ $('#set-keep').addEventListener('change', async (e) => {
 });
 
 $('#set-chirp').addEventListener('change', (e) => saveSetting({ chirp: e.target.checked }, e.target.checked ? 'The bird will chirp' : 'The bird will arrive quietly'));
-$('#set-autostart').addEventListener('change', (e) => saveSetting({ autostart: e.target.checked }, e.target.checked ? 'My Mailbox will start with Windows' : 'My Mailbox won’t start with Windows'));
+$('#set-autostart').addEventListener('change', (e) => saveSetting({ autostart: e.target.checked }, ON_LINUX ? (e.target.checked ? 'My Mailbox will start when you log in' : 'My Mailbox won’t start when you log in')
+  : e.target.checked ? 'My Mailbox will start with Windows' : 'My Mailbox won’t start with Windows'));
 
 $('#set-password-btn').addEventListener('click', async () => {
   const btn = $('#set-password-btn');
@@ -2063,7 +2078,7 @@ async function openViewer(index) {
       return;
     }
     if (kind === 'other') {
-      body.innerHTML = `<div class="viewer-note"><b>No preview for this kind of file</b>Save it, or open it in the app Windows uses for it.</div>`;
+      body.innerHTML = `<div class="viewer-note"><b>No preview for this kind of file</b>Save it, or open it in ${ON_LINUX ? 'your usual app for it' : 'the app Windows uses for it'}.</div>`;
       return;
     }
     const buf = await api.attachmentBytes(state.folderId, uid, index);

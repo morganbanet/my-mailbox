@@ -31,9 +31,17 @@ tauri-plugin-single-instance = "2"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
 webpki-roots = "1.0.12"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"] }
 zeroize = "1.9.2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"] }
+
+# Ubuntu and other Linux desktops: passwords in the system keyring (GNOME Keyring / KWallet
+# through the Secret Service), and the clipboard for Paste in the right-click menu.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+arboard = { version = "3", default-features = false }
 
 [profile.release]
 opt-level = "s"

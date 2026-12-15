@@ -1,10 +1,10 @@
 # My Mailbox
 
-A cosy Gmail client for Windows that treats your mail like real post: letters arrive in envelopes, you
+A cosy Gmail client for Windows and Ubuntu that treats your mail like real post: letters arrive in envelopes, you
 break the wax seal to open them, and a little courier flies onto your desktop when something new comes in.
 
-It's built with [Tauri](https://tauri.app), so it's small (a ~3.5 MB installer) and uses the WebView
-that's already part of Windows.
+It's built with [Tauri](https://tauri.app), so it's small (a ~3.5 MB installer) and uses the web view
+that's already part of the system (WebView2 on Windows, WebKitGTK on Linux).
 
 ![The inbox in the café theme](docs/screenshots/inbox-cafe.png)
 
@@ -45,8 +45,24 @@ that's already part of Windows.
 
 ## Install
 
-Download `My-Mailbox_x.y.z_x64-setup.exe` from the [latest release](../../releases/latest) and run it.
-It installs for your user only, so it doesn't need admin rights.
+Everything is on the [latest release](../../releases/latest) page.
+
+**Windows:** download `My-Mailbox_x.y.z_x64-setup.exe` and run it. It installs for your user only, so
+it doesn't need admin rights.
+
+**Ubuntu** (22.04 or newer; other Debian-based systems too): download `My-Mailbox_x.y.z_amd64.deb`
+and install it:
+
+```sh
+sudo apt install ./My-Mailbox_0.1.0_amd64.deb
+```
+
+Then open My Mailbox from your apps. **Other Linux systems:** download `My-Mailbox_x.y.z_amd64.AppImage`,
+make it executable (`chmod +x My-Mailbox_*.AppImage`) and run it.
+
+On Linux the courier flies in a see-through window over your desktop, which Wayland doesn't allow, so
+My Mailbox runs through XWayland (always there on Ubuntu). The tray icon needs a desktop that shows
+tray icons: Ubuntu does out of the box.
 
 To sign in you need a Gmail **app password**, not your normal password:
 
@@ -54,7 +70,8 @@ To sign in you need a Gmail **app password**, not your normal password:
 2. Create an app password at <https://myaccount.google.com/apppasswords>.
 3. Enter your address and that app password in My Mailbox.
 
-The app password is stored in Windows Credential Manager, never in a file.
+The app password is stored in Windows Credential Manager (on Linux, your system keyring through the
+Secret Service, such as GNOME Keyring), never in a file.
 
 ## Build from source
 
@@ -65,6 +82,13 @@ You need [Node.js](https://nodejs.org), [Rust](https://rustup.rs) and the
 npm install
 npm run dev      # run it
 npm run build    # make the installer in src-tauri\target\release\bundle\nsis
+```
+
+The Linux packages are built in Docker (Ubuntu 22.04, so they also run on newer releases). From
+Windows, or anywhere Docker runs:
+
+```powershell
+linux\build-linux.ps1    # the .deb and AppImage land in linux\out
 ```
 
 The interface is plain HTML, CSS and JavaScript in `ui/`. To work on it in a browser with a made-up

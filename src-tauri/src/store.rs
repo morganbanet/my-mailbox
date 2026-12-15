@@ -180,7 +180,7 @@ pub fn update(app: &AppHandle, f: impl FnOnce(&mut Settings)) {
 pub fn save_account(app: &AppHandle, account: &Account) -> Result<()> {
     keyring::Entry::new(KEYRING_SERVICE, &account.email)?
         .set_password(&account.password)
-        .context("Could not save the password to Windows Credential Manager")?;
+        .context(if cfg!(windows) { "Could not save the password to Windows Credential Manager" } else { "Could not save the password to the system keyring" })?;
     update(app, |s| {
         let name = Some(account.name.clone()).filter(|n| !n.is_empty());
         match s.account_mut(&account.email) {
