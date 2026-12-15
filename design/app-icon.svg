@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="bg" cx="40%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#fbf3e2"/><stop offset="1" stop-color="#ead8b8"/>
+    </radialGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a0663f"/><stop offset="1" stop-color="#7a4a2c"/>
+    </linearGradient>
+  </defs>
+  <rect x="48" y="48" width="928" height="928" rx="210" fill="url(#bg)"/>
+  <rect x="48" y="48" width="928" height="928" rx="210" fill="none" stroke="#c9a77c" stroke-width="14"/>
+  <!-- envelope -->
+  <g transform="translate(470 560) rotate(-8)">
+    <rect x="0" y="0" width="360" height="240" rx="18" fill="#f7ecd6" stroke="#6b4a33" stroke-width="16"/>
+    <path d="M8 14 L180 140 L352 14" fill="none" stroke="#6b4a33" stroke-width="16" stroke-linejoin="round"/>
+    <circle cx="180" cy="140" r="38" fill="#b23a2e" stroke="#7d2219" stroke-width="8"/>
+  </g>
+  <!-- bird -->
+  <g transform="translate(150 230)">
+    <path d="M40 330 L-60 380 L-20 300 Z" fill="#6b3f22" stroke="#4a2c1a" stroke-width="14" stroke-linejoin="round"/>
+    <ellipse cx="200" cy="300" rx="200" ry="160" fill="url(#body)" stroke="#4a2c1a" stroke-width="16"/>
+    <path d="M90 360 C150 460 300 470 370 360 C330 420 170 430 90 360 Z" fill="#f1dcb8"/>
+    <circle cx="330" cy="170" r="120" fill="url(#body)" stroke="#4a2c1a" stroke-width="16"/>
+    <path d="M150 260 C190 200 300 230 300 330 C250 360 180 350 150 260 Z" fill="#5e3720" stroke="#4a2c1a" stroke-width="12"/>
+    <path d="M440 160 L520 190 L440 215 Z" fill="#e0a23b" stroke="#8a5a14" stroke-width="10" stroke-linejoin="round"/>
+    <circle cx="370" cy="150" r="22" fill="#21140c"/>
+    <circle cx="377" cy="142" r="7" fill="#fff"/>
+    <circle cx="350" cy="205" r="20" fill="#e59a7f" opacity="0.6"/>
+  </g>
+</svg>

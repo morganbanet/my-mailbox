@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Bird Post courier</title>
+  <script src="log.js"></script>
+  <link rel="stylesheet" href="fonts.css">
+  <link rel="stylesheet" href="bird.css">
+  <script type="module" src="bird.js"></script>
+</head>
+<body>
+  <div id="stage">
+    <div class="ground-shadow" id="shadow"></div>
+    <div class="note" id="note" hidden>
+      <div class="note-pin" aria-hidden="true"></div>
+      <div class="note-title" id="note-title">A letter for you!</div>
+      <div class="note-from" id="note-from"></div>
+      <div class="note-subject" id="note-subject"></div>
+      <div class="note-hint">click the bird to open · right-click to shoo</div>
+    </div>
+    <div class="badge" id="badge" hidden><span id="badge-count">1</span></div>
+    <div class="bird-wrap" id="bird" hidden></div>
+  </div>
+</body>
+</html>

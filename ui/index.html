@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bird Post</title>
+  <script src="log.js"></script>
+  <link rel="stylesheet" href="fonts.css">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <!-- custom title bar -->
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <span class="brand-bird" id="brand-bird"></span>
+      <span class="brand-name" data-tauri-drag-region>Bird Post</span>
+      <span class="brand-tag" data-tauri-drag-region id="brand-tag"></span>
+    </div>
+    <label class="search" id="search-wrap" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 L21 21"/></svg>
+      <input id="search" type="search" placeholder="Search the post…  (from:, subject:, has:attachment)" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="window-buttons">
+      <button class="win-btn" id="win-min" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6.5 H10"/></svg></button>
+      <button class="win-btn" id="win-max" title="Maximize" aria-label="Maximize"><svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1"/></svg></button>
+      <button class="win-btn win-close" id="win-close" title="Close (Bird Post keeps listening in the tray)" aria-label="Close"><svg viewBox="0 0 12 12"><path d="M2.5 2.5 L9.5 9.5 M9.5 2.5 L2.5 9.5"/></svg></button>
+    </div>
+  </header>
+
+  <!-- signed out: the welcome letter -->
+  <main class="welcome" id="welcome" hidden>
+    <div class="welcome-card paper">
+      <div class="welcome-bird" id="welcome-bird"></div>
+      <h1>Open your post box</h1>
+      <p class="lede">A little bird will bring your Gmail to your desktop. To let it in, Google needs an <em>app password</em>, a special key just for Bird Post.</p>
+      <ol class="steps">
+        <li>Make sure <b>2-Step Verification</b> is on for your Google account.</li>
+        <li><a href="#" id="app-password-link">Create an app password</a> and name it <i>Bird Post</i>.</li>
+        <li>Paste the 16 letters below. Your real Google password is never used.</li>
+      </ol>
+      <form id="sign-in-form" autocomplete="off">
+        <label class="field"><span>Your name <small>(signs your letters)</small></span><input name="name" type="text" placeholder="Juniper Hale"></label>
+        <label class="field"><span>Gmail address</span><input name="email" type="email" required placeholder="you@gmail.com"></label>
+        <label class="field"><span>App password</span><input name="password" type="password" required placeholder="xxxx xxxx xxxx xxxx" spellcheck="false"></label>
+        <p class="form-error" id="sign-in-error" role="alert"></p>
+        <div class="welcome-actions">
+          <button type="submit" class="seal-btn" id="sign-in-btn"><span class="seal"></span><span>Open my post box</span></button>
+          <button type="button" class="link-btn" id="demo-btn">Peek at a demo first</button>
+        </div>
+      </form>
+      <p class="fineprint">Your app password is kept in Windows Credential Manager. Mail goes straight between this computer and Gmail.</p>
+    </div>
+  </main>
+
+  <!-- signed in: the post office -->
+  <main class="office" id="office" hidden>
+    <aside class="menu-card" id="sidebar">
+      <button class="write-btn" id="compose-btn" title="Write a letter (C)">
+        <span class="write-icon"><svg viewBox="0 0 32 32"><path d="M6 25 L8 19 L21 6 L26 11 L13 24 Z"/><path d="M18 9 L23 14"/><path d="M6 25 L11 24"/></svg></span>
+        <span>Write a letter</span>
+      </button>
+      <h2 class="menu-title"><span>Today's Post</span></h2>
+      <nav class="folders" id="folders"></nav>
+      <div class="menu-foot">
+        <div class="status" id="status"><span class="status-dot"></span><span class="status-text">Listening for birds…</span></div>
+        <div class="account" id="account"></div>
+        <button class="link-btn small" id="sign-out-btn">Sign out</button>
+      </div>
+      <div class="cup-ring" aria-hidden="true"></div>
+    </aside>
+
+    <section class="stack" id="stack">
+      <header class="stack-head">
+        <h2 id="folder-title">Inbox</h2>
+        <p id="folder-sub"></p>
+      </header>
+      <div class="envelopes" id="envelopes" tabindex="0"></div>
+      <div class="stack-foot" id="stack-foot"></div>
+    </section>
+
+    <section class="desk" id="desk">
+      <div class="desk-empty" id="desk-empty">
+        <div class="coffee" aria-hidden="true">
+          <div class="steam"><span></span><span></span><span></span></div>
+          <div class="cup"></div>
+          <div class="saucer"></div>
+        </div>
+        <p>Pick a letter from the stack,<br>and take your time.</p>
+      </div>
+      <article class="letter-view" id="letter-view" hidden></article>
+    </section>
+  </main>
+
+  <!-- compose: a fresh sheet of stationery -->
+  <div class="compose-backdrop" id="compose" hidden>
+    <form class="stationery" id="compose-form" autocomplete="off">
+      <div class="stationery-head">
+        <h3 id="compose-title">A new letter</h3>
+        <button type="button" class="icon-btn" id="compose-close" title="Put it away (Esc)" aria-label="Close"><svg viewBox="0 0 12 12"><path d="M2.5 2.5 L9.5 9.5 M9.5 2.5 L2.5 9.5"/></svg></button>
+      </div>
+      <label class="line-field"><span>To</span><input name="to" type="text" placeholder="name@example.com, another@example.com" spellcheck="false"><button type="button" class="link-btn small" id="cc-toggle">Cc / Bcc</button></label>
+      <label class="line-field" data-cc hidden><span>Cc</span><input name="cc" type="text" spellcheck="false"></label>
+      <label class="line-field" data-cc hidden><span>Bcc</span><input name="bcc" type="text" spellcheck="false"></label>
+      <label class="line-field"><span>Subject</span><input name="subject" type="text"></label>
+      <textarea name="text" class="lined" placeholder="Dear friend,"></textarea>
+      <div class="enclosures" id="enclosures"></div>
+      <p class="form-error" id="compose-error" role="alert"></p>
+      <div class="stationery-foot">
+        <button type="button" class="link-btn" id="attach-btn">
+          <svg viewBox="0 0 24 24" class="clip"><path d="M8 12.5 L14 6.5 a3 3 0 0 1 4.2 4.2 L10.5 18.4 a5 5 0 0 1 -7 -7 L11 3.9"/></svg>
+          Enclose a file
+        </button>
+        <span class="spacer"></span>
+        <button type="submit" class="seal-btn" id="send-btn"><span class="seal"></span><span>Seal &amp; send</span></button>
+      </div>
+    </form>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>
