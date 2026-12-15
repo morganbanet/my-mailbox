@@ -1843,6 +1843,17 @@ fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             NewWindowResponse::Deny
         })
         .build()?;
+    // Linux under X11: WebKit eases every scroll into place, which over XWayland reads as the
+    // page lagging behind your fingers. Scroll straight to where you asked instead.
+    #[cfg(target_os = "linux")]
+    if std::env::var("GDK_BACKEND").is_ok_and(|b| b == "x11") {
+        let _ = main.with_webview(|wv| {
+            use webkit2gtk::{SettingsExt, WebViewExt};
+            if let Some(settings) = WebViewExt::settings(&wv.inner()) {
+                settings.set_enable_smooth_scrolling(false);
+            }
+        });
+    }
     if let Some(icon) = theme_icon(&theme(app)) {
         let _ = main.set_icon(icon);
     }

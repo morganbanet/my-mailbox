@@ -43,6 +43,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 arboard = { version = "3", default-features = false }
 gtk = "0.19"
+webkit2gtk = "3.1"
 
 [profile.release]
 opt-level = "s"
