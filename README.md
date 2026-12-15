@@ -17,17 +17,19 @@ that's already part of Windows.
   notifications off completely.
 - **Your mail on your PC:** letters from the period you choose (1 month to forever) are saved to this
   computer, so they open instantly and you can read them offline. Older letters stay in your lists and
-  are fetched from Gmail when you open them. **Keep on PC** saves any single letter for good.
+  are fetched from Gmail when you open them. **Always keep on this PC** saves any single letter for good.
 - **Your choice of folder:** keep your letters on this PC or on an external drive.
 - **Backups:** export everything as a single `.zip` and import it on another PC.
 - **Optional password:** seal your saved letters with a password (Argon2id + XChaCha20-Poly1305). The
-  mailbox locks itself after a while unused.
+  Choose when it locks: when the app starts, when it's minimized, when it's closed to the tray,
+  after 5 to 25 minutes idle, or any mix of these.
 - **Writing letters:** lined stationery, attachments, reply, reply to everyone, forward, and a
   seal-and-send animation.
 - **Safe viewing:** pictures from senders stay hidden until you ask for them (so senders can't track
   you), risky attachments are flagged, and PDFs, images and Office files open in a built-in viewer.
-- **Several Gmail accounts,** search with `from:`, `subject:` and `has:attachment`, starring, filing
-  away, sound effects, and starting with Windows.
+- **Several Gmail accounts,** search with `from:`, `subject:` and `has:attachment`, page-by-page
+  browsing of big folders, starring (synced with Gmail), filing away, sound effects, and starting with
+  Windows.
 
 | Fantasy | Rustic |
 | --- | --- |
