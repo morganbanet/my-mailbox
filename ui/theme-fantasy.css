@@ -82,10 +82,8 @@
 :root.maximized[data-theme="fantasy"] .env-embers { inset: 0; border-radius: 0; }
 
 :root[data-theme="fantasy"] ::selection { background: rgba(124,15,16,.35); }
-:root[data-theme="fantasy"] ::-webkit-scrollbar-thumb { background-color: rgba(200,180,140,.45); }
-:root[data-theme="fantasy"] ::-webkit-scrollbar-thumb:hover { background-color: rgba(220,200,160,.65); }
-:root[data-theme="fantasy"] ::-webkit-scrollbar-thumb:active { background-color: rgba(230,212,175,.8); }
-:root[data-theme="fantasy"] ::-webkit-scrollbar-track { background-color: rgba(200,180,140,.08); }
+:root[data-theme="fantasy"] ::-webkit-scrollbar-thumb { background-color: rgba(200,180,140,.25); }
+:root[data-theme="fantasy"] ::-webkit-scrollbar-thumb:hover { background-color: rgba(200,180,140,.42); }
 
 /* ---------------------------------------------------------------- title bar */
 
