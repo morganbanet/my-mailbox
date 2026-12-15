@@ -40,8 +40,10 @@
     radial-gradient(ellipse at 50% 50%, #dcc59b 0%, #c9ab7a 65%, #a98657 100%);
 }
 :root[data-theme="rustic"] ::selection { background: rgba(142,42,30,.25); }
-:root[data-theme="rustic"] ::-webkit-scrollbar-thumb { background-color: rgba(78,44,25,.35); }
-:root[data-theme="rustic"] ::-webkit-scrollbar-thumb:hover { background-color: rgba(78,44,25,.55); }
+:root[data-theme="rustic"] ::-webkit-scrollbar-thumb { background-color: rgba(78,44,25,.5); }
+:root[data-theme="rustic"] ::-webkit-scrollbar-thumb:hover { background-color: rgba(78,44,25,.68); }
+:root[data-theme="rustic"] ::-webkit-scrollbar-thumb:active { background-color: rgba(78,44,25,.8); }
+:root[data-theme="rustic"] ::-webkit-scrollbar-track { background-color: rgba(78,44,25,.09); }
 
 /* ---------------------------------------------------------------- title bar: walnut */
 
