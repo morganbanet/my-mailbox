@@ -70,6 +70,7 @@ async function makeApi() {
     on: (event, fn) => T.event.listen(event, (e) => fn(e.payload)),
     minimize: () => win.minimize(),
     toggleMaximize: () => win.toggleMaximize(),
+    startResize: (direction) => win.startResizeDragging(direction),
     close: () => win.close(),
   };
 }
@@ -2068,6 +2069,22 @@ $('#viewer-save').addEventListener('click', async () => {
 $('#viewer-open').addEventListener('click', () => api.openAttachment(state.folderId, state.letter.uid, viewer.index).catch((err) => toast(err.message, 'error')));
 
 // ------------------------------------------------------------------------------------------
+// Generous grab zones along the edges and corners (the window has no frame of its own)
+{
+  const zones = { n: 'North', s: 'South', e: 'East', w: 'West', ne: 'NorthEast', nw: 'NorthWest', se: 'SouthEast', sw: 'SouthWest' };
+  const box = document.createElement('div');
+  box.className = 'resize-zones';
+  box.setAttribute('aria-hidden', 'true');
+  box.innerHTML = Object.keys(zones).map((z) => `<div class="rz rz-${z}" data-dir="${z}"></div>`).join('');
+  box.addEventListener('mousedown', (e) => {
+    const dir = zones[e.target.dataset.dir];
+    if (e.button !== 0 || !dir) return;
+    e.preventDefault();
+    api.startResize?.(dir)?.catch?.(() => {});
+  });
+  document.body.append(box);
+}
+
 // The envelope window: plain sheet when maximized
 // ------------------------------------------------------------------------------------------
 

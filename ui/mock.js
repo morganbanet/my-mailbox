@@ -74,6 +74,7 @@ export function mockApi() {
     on: () => {},
     minimize: () => {},
     toggleMaximize: () => {},
+    startResize: () => {},
     close: () => {},
   };
 }
