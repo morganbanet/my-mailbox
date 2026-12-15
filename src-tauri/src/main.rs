@@ -11,6 +11,8 @@ mod mailbox;
 mod model;
 mod preview;
 mod store;
+#[cfg(target_os = "linux")]
+mod tray_linux;
 mod vault;
 
 use std::collections::HashSet;
@@ -21,7 +23,9 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::json;
+#[cfg(not(target_os = "linux"))]
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+#[cfg(not(target_os = "linux"))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::NewWindowResponse;
 use tauri::image::Image;
@@ -388,6 +392,24 @@ fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
 
 /// Shows the mail window, building it if it was closed. Closing it really closes it,
 /// so an idle My Mailbox in the tray holds no web view at all.
+/// Linux: open the mail window from a click in the top bar. The click came with a Wayland
+/// activation token, which is what allows the window to come to the front.
+#[cfg(target_os = "linux")]
+fn show_main_activated(app: &AppHandle, token: Option<String>) {
+    if let (Some(w), Some(token)) = (main_window(app), token) {
+        let window = w.clone();
+        let _ = w.run_on_main_thread(move || {
+            use gtk::prelude::GtkWindowExt;
+            if let Ok(g) = window.gtk_window() {
+                g.set_startup_id(&token);
+                g.present();
+            }
+        });
+        return;
+    }
+    show_main(app);
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = main_window(app) {
         // Wayland lets an app neither bring back a minimized window nor raise one by itself
@@ -975,6 +997,12 @@ fn apply_look(app: &AppHandle) {
         }
         set_window_corners(&w, store::load(app).rounded.unwrap_or(true));
     }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = icon;
+        tray_linux::refresh();
+    }
+    #[cfg(not(target_os = "linux"))]
     if let (Some(tray), Some(i)) = (app.tray_by_id("main"), icon) {
         let _ = tray.set_icon(Some(i));
     }
@@ -1736,90 +1764,129 @@ fn send_test_bird(app: &AppHandle) {
     }
 }
 
-fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+/// One line of the tray menu (shared by Tauri's tray and the Linux one).
+enum TrayEntry {
+    Item { id: String, label: String, enabled: bool },
+    Check { id: String, label: String, enabled: bool, checked: bool },
+    Separator,
+}
+
+fn tray_entries(app: &AppHandle) -> Vec<TrayEntry> {
     let state = app.state::<AppState>();
     let signed_in = state.backend.lock().unwrap().is_some() || state.locked.load(Ordering::SeqCst);
     let can_lock = state.key.lock().unwrap().is_some();
     let settings = store::load(app);
     let chirp = settings.email.as_deref().map_or(true, |e| settings.chirp_for(e));
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
-    let menu = Menu::with_items(
-        app,
-        &[
-            &MenuItem::with_id(app, "open", "Open My Mailbox", true, None::<&str>)?,
-            &MenuItem::with_id(app, "test", "Send a test bird", signed_in, None::<&str>)?,
-            &MenuItem::with_id(app, "lock", "Lock the mailbox", can_lock, None::<&str>)?,
-            &PredefinedMenuItem::separator(app)?,
-            &CheckMenuItem::with_id(app, "chirp", "Chirp when mail arrives", true, chirp, None::<&str>)?,
-            &CheckMenuItem::with_id(app, "autostart", if cfg!(windows) { "Start with Windows" } else { "Start when I log in" }, true, autostart, None::<&str>)?,
-            &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
-        ],
-    )?;
+    let item = |id: &str, label: &str, enabled: bool| TrayEntry::Item { id: id.into(), label: label.into(), enabled };
+    let check = |id: &str, label: &str, checked: bool| TrayEntry::Check { id: id.into(), label: label.into(), enabled: true, checked };
+    let mut entries = vec![item("open", "Open My Mailbox", true)];
     // With several accounts, any of them can be opened from here.
     if settings.accounts.len() > 1 {
         let active = settings.email.clone().unwrap_or_default();
-        let mut at = 1;
         for a in &settings.accounts {
             let on = a.email.eq_ignore_ascii_case(&active);
-            let item = CheckMenuItem::with_id(app, format!("acct:{}", a.email), &a.email, !on, on, None::<&str>)?;
-            menu.insert(&item, at)?;
-            at += 1;
+            entries.push(TrayEntry::Check { id: format!("acct:{}", a.email), label: a.email.clone(), enabled: !on, checked: on });
         }
-        menu.insert(&PredefinedMenuItem::separator(app)?, at)?;
+        entries.push(TrayEntry::Separator);
+    }
+    entries.extend([
+        item("test", "Send a test bird", signed_in),
+        item("lock", "Lock the mailbox", can_lock),
+        TrayEntry::Separator,
+        check("chirp", "Chirp when mail arrives", chirp),
+        check("autostart", if cfg!(windows) { "Start with Windows" } else { "Start when I log in" }, autostart),
+        TrayEntry::Separator,
+        item("quit", "Quit", true),
+    ]);
+    entries
+}
+
+fn tray_tooltip(app: &AppHandle) -> &'static str {
+    if is_demo(app) { "My Mailbox (demo)" } else if is_locked(app) { "My Mailbox (locked)" } else { "My Mailbox" }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::new(app)?;
+    for entry in tray_entries(app) {
+        match entry {
+            TrayEntry::Item { id, label, enabled } => menu.append(&MenuItem::with_id(app, id, label, enabled, None::<&str>)?)?,
+            TrayEntry::Check { id, label, enabled, checked } => {
+                menu.append(&CheckMenuItem::with_id(app, id, label, enabled, checked, None::<&str>)?)?
+            }
+            TrayEntry::Separator => menu.append(&PredefinedMenuItem::separator(app)?)?,
+        }
     }
     Ok(menu)
 }
 
 fn refresh_tray(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        tray_linux::refresh();
+    }
+    #[cfg(not(target_os = "linux"))]
     if let (Some(tray), Ok(menu)) = (app.tray_by_id("main"), build_tray_menu(app)) {
         let _ = tray.set_menu(Some(menu));
-        let tip = if is_demo(app) { "My Mailbox (demo)" } else if is_locked(app) { "My Mailbox (locked)" } else { "My Mailbox" };
-        let _ = tray.set_tooltip(Some(tip));
+        let _ = tray.set_tooltip(Some(tray_tooltip(app)));
     }
 }
 
+/// A tray menu choice.
+fn tray_action(app: &AppHandle, id: &str) {
+    match id {
+        "open" => show_main(app),
+        "test" => send_test_bird(app),
+        "lock" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { lock_mailbox(&app).await });
+        }
+        "chirp" => {
+            store::update(app, |s| {
+                let on = !s.email.as_deref().map_or(true, |e| s.chirp_for(e));
+                match s.active_mut() {
+                    Some(a) => a.chirp = Some(on),
+                    None => s.chirp = Some(on),
+                }
+            });
+            refresh_tray(app);
+        }
+        id if id.starts_with("acct:") => {
+            let (app, email) = (app.clone(), id["acct:".len()..].to_string());
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = switch_to(&app, &email).await {
+                    diag!("could not switch: {e}");
+                }
+                show_main(&app);
+            });
+        }
+        "autostart" => {
+            let al = app.autolaunch();
+            let on = !al.is_enabled().unwrap_or(false);
+            let _ = if on { al.enable() } else { al.disable() };
+            store::update(app, |s| s.autostart_off = Some(!on));
+            refresh_tray(app);
+        }
+        "quit" => app.exit(0),
+        _ => {}
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn create_tray(app: &AppHandle) -> tauri::Result<()> {
+    tray_linux::create(app);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
 fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("My Mailbox")
         .menu(&build_tray_menu(app)?)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => show_main(app),
-            "test" => send_test_bird(app),
-            "lock" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move { lock_mailbox(&app).await });
-            }
-            "chirp" => {
-                store::update(app, |s| {
-                    let on = !s.email.as_deref().map_or(true, |e| s.chirp_for(e));
-                    match s.active_mut() {
-                        Some(a) => a.chirp = Some(on),
-                        None => s.chirp = Some(on),
-                    }
-                });
-                refresh_tray(app);
-            }
-            id if id.starts_with("acct:") => {
-                let (app, email) = (app.clone(), id["acct:".len()..].to_string());
-                tauri::async_runtime::spawn(async move {
-                    if let Err(e) = switch_to(&app, &email).await {
-                        diag!("could not switch: {e}");
-                    }
-                    show_main(&app);
-                });
-            }
-            "autostart" => {
-                let al = app.autolaunch();
-                let on = !al.is_enabled().unwrap_or(false);
-                let _ = if on { al.enable() } else { al.disable() };
-                store::update(app, |s| s.autostart_off = Some(!on));
-                refresh_tray(app);
-            }
-            "quit" => app.exit(0),
-            _ => {}
-        })
+        .on_menu_event(|app, event| tray_action(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                 show_main(tray.app_handle());
