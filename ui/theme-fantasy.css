@@ -367,3 +367,10 @@
   background: linear-gradient(#efe0bd, #d9c393); color: #2a1d12;
 }
 :root[data-theme="fantasy"] .paper-btn:hover { border-color: #8f2a1f; }
+
+:root[data-theme="fantasy"] .ask-card {
+  background: linear-gradient(#f1e3c2, #dcc79a); color: #2a1d12; border-radius: 2px;
+  box-shadow: 0 0 0 1px #4a3b2c, 0 18px 50px rgba(0, 0, 0, .6);
+}
+:root[data-theme="fantasy"] .ask-card h3 { font-variant: small-caps; letter-spacing: .03em; }
+:root[data-theme="fantasy"] .ask-backdrop { background: rgba(8, 5, 3, .5); }

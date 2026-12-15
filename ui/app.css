@@ -998,3 +998,27 @@ input::-ms-reveal, input::-ms-clear { display: none; }
 .paper-btn:disabled { opacity: .55; cursor: default; transform: none; }
 .settings-note.trouble { margin-top: 16px; padding-top: 10px; border-top: 1px dashed color-mix(in srgb, var(--ink) 16%, transparent); }
 @media (max-width: 720px) { .storage-group + .settings-note { margin-left: 0; } }
+
+
+/* ---------------------------------------------------------------- a question card */
+.ask-backdrop {
+  position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 24px;
+  background: rgba(40, 26, 14, .28); animation: ask-fade .16s ease;
+}
+.ask-backdrop.out { animation: ask-fade .18s ease reverse forwards; }
+.ask-card {
+  width: min(460px, 100%); padding: 24px 26px 20px; color: var(--ink);
+  background: linear-gradient(var(--paper), var(--paper-2)); border-radius: 6px;
+  box-shadow: 0 18px 50px rgba(30, 18, 8, .35), 0 2px 6px rgba(30, 18, 8, .2);
+  animation: ask-in .22s cubic-bezier(.2, .8, .3, 1);
+}
+.ask-card h3 { margin: 0 0 10px; font: 600 21px/1.25 var(--serif); }
+.ask-card p { margin: 0; font: 14.5px/1.55 var(--serif); color: var(--ink-soft); }
+.ask-card p b { color: var(--ink); }
+.ask-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 20px; }
+.ask-choices .link-btn { margin-left: auto; }
+.paper-btn.danger { color: var(--wax); border-color: color-mix(in srgb, var(--wax) 45%, transparent); }
+.paper-btn.danger:hover { background: var(--wax); color: #fff8ec; }
+@keyframes ask-fade { from { opacity: 0; } }
+@keyframes ask-in { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+@media (prefers-reduced-motion: reduce) { .ask-backdrop, .ask-card { animation: none; } }

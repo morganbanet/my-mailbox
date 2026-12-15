@@ -59,6 +59,7 @@ async function makeApi() {
     exportBackup: () => call('export_backup'),
     pickBackup: () => call('pick_backup'),
     importBackup: (path) => call('import_backup', { path }),
+    lettersBeyond: (days) => call('letters_beyond', { days }),
     useMailFolder: () => call('use_mail_folder'),
     useDefaultMailFolder: () => call('use_default_mail_folder'),
     retryStorage: () => call('retry_storage'),
@@ -1292,10 +1293,77 @@ $('#set-name').addEventListener('change', (e) => {
 });
 $('#set-name').addEventListener('keydown', (e) => e.key === 'Enter' && e.target.blur());
 
-$('#set-keep').addEventListener('change', (e) => {
-  const days = Number(e.target.value);
-  const label = e.target.selectedOptions[0].textContent;
-  saveSetting({ keepDays: days }, days ? `Saving the last ${label.toLowerCase()} of letters on this PC` : 'Saving every letter on this PC');
+// A question on a card in the app's own style. Resolves to the chosen button's value (null on Esc).
+function askCard({ title, text, choices }) {
+  return new Promise((resolve) => {
+    const back = document.createElement('div');
+    back.className = 'ask-backdrop';
+    back.innerHTML = `<div class="ask-card" role="alertdialog" aria-modal="true" aria-labelledby="ask-title" aria-describedby="ask-text">
+      <h3 id="ask-title">${esc(title)}</h3>
+      <p id="ask-text">${text}</p>
+      <div class="ask-choices">${choices.map((c, i) =>
+        `<button type="button" class="${c.kind === 'link' ? 'link-btn small' : 'paper-btn'}${c.kind === 'danger' ? ' danger' : ''}" data-i="${i}">${esc(c.label)}</button>`).join('')}</div>
+    </div>`;
+    const done = (v) => {
+      removeEventListener('keydown', onKey, true);
+      back.classList.add('out');
+      setTimeout(() => back.remove(), 180);
+      resolve(v);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
+    };
+    addEventListener('keydown', onKey, true);
+    back.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-i]');
+      if (b) done(choices[Number(b.dataset.i)].value);
+      else if (e.target === back) done(null);
+    });
+    document.body.append(back);
+    back.querySelector('button')?.focus();
+  });
+}
+
+const sizeText = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
+
+$('#set-keep').addEventListener('change', async (e) => {
+  const sel = e.target;
+  const days = Number(sel.value);
+  const label = sel.selectedOptions[0].textContent.toLowerCase();
+  const prev = Number(state.settings?.keepDays ?? 365);
+  const shorter = days !== 0 && (prev === 0 || days < prev);
+  const revert = () => (sel.value = String(prev));
+  if (shorter) {
+    let beyond = { count: 0, bytes: 0 };
+    try { beyond = await api.lettersBeyond(days); } catch {}
+    if (beyond.count > 0) {
+      const n = beyond.count.toLocaleString();
+      const choice = await askCard({
+        title: 'Remove older letters from this PC?',
+        text: `Saving only the last ${esc(label)} removes <b>${n} saved letter${beyond.count === 1 ? '' : 's'}</b> (${sizeText(beyond.bytes)}) from this PC.
+          They stay in Gmail and still open from there; letters you kept by hand stay here.<br><br>
+          You can make a backup of everything first.`,
+        choices: [
+          { label: 'Make a backup first…', value: 'backup' },
+          { label: 'Remove them', value: 'go', kind: 'danger' },
+          { label: 'Cancel', value: null, kind: 'link' },
+        ],
+      });
+      if (!choice) return revert();
+      if (choice === 'backup') {
+        try {
+          const file = await api.exportBackup();
+          if (!file) return revert(); // backup cancelled: change nothing
+          toast(`Backup saved: ${file.split(/[\\/]/).pop()}`);
+        } catch (err) {
+          toast(err.message, 'error');
+          return revert();
+        }
+      }
+    }
+  }
+  if (state.settings) state.settings.keepDays = days;
+  saveSetting({ keepDays: days }, days ? `Saving the last ${label} of letters on this PC` : 'Saving every letter on this PC');
 });
 
 $('#set-chirp').addEventListener('change', (e) => saveSetting({ chirp: e.target.checked }, e.target.checked ? 'The bird will chirp' : 'The bird will arrive quietly'));

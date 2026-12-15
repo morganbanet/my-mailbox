@@ -40,7 +40,7 @@ pub struct Progress {
 }
 
 /// "Keep whole copies of letters from the last N days" (0 = forever) as a unix-time cutoff.
-fn cutoff(keep_days: u32) -> i64 {
+pub fn cutoff(keep_days: u32) -> i64 {
     if keep_days == 0 {
         i64::MIN
     } else {

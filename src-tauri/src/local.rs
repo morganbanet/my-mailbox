@@ -651,6 +651,16 @@ impl LocalStore {
         Ok(old.len())
     }
 
+    /// (letters, bytes) that `prune_bodies(cutoff)` would clear.
+    pub fn count_prunable(&self, cutoff: i64) -> Result<(u64, u64)> {
+        let db = self.db.lock().unwrap();
+        Ok(db.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM messages WHERE body = 1 AND pinned = 0 AND date < ?1",
+            [cutoff],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
+        )?)
+    }
+
     /// Keep this letter whole whatever its age (or hand it back to the keep setting).
     pub fn set_pinned(&self, msgid: u64, on: bool) -> Result<()> {
         {

@@ -741,6 +741,16 @@ async fn change_password(app: AppHandle, password: String) -> Res<()> {
     start_gmail(&app, account)
 }
 
+/// How many saved letters a keep period of `days` would clear from this computer.
+#[tauri::command]
+fn letters_beyond(state: State<'_, AppState>, days: u32) -> Res<serde_json::Value> {
+    let (count, bytes) = match backend(&state)? {
+        Backend::Gmail(m, _) => m.store.count_prunable(mailbox::cutoff(days)).map_err(|e| format!("{e:#}"))?,
+        Backend::Demo(_) => (0, 0),
+    };
+    Ok(json!({ "count": count, "bytes": bytes }))
+}
+
 /// Throws the copy away and starts it again from Gmail.
 #[tauri::command]
 async fn reset_local_copy(app: AppHandle) -> Res<()> {
@@ -1843,7 +1853,7 @@ fn main() {
             bird_hitbox, bird_clicked, bird_ready, bird_shoo, bird_gone,
             unlock, lock_now, set_lock, change_lock, remove_lock, forget_locked_copy, activity,
             move_mail_folder, move_mail_home, use_mail_folder, use_default_mail_folder, retry_storage,
-            export_backup, pick_backup, import_backup,
+            export_backup, pick_backup, import_backup, letters_beyond,
             attachment_bytes, attachment_html, open_attachment, switch_account
         ])
         .build(tauri::generate_context!())
