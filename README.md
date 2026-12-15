@@ -43,7 +43,7 @@ that's already part of Windows.
 
 ## Install
 
-Download `My Mailbox_x.y.z_x64-setup.exe` from the [latest release](../../releases/latest) and run it.
+Download `My-Mailbox_x.y.z_x64-setup.exe` from the [latest release](../../releases/latest) and run it.
 It installs for your user only, so it doesn't need admin rights.
 
 To sign in you need a Gmail **app password**, not your normal password:
