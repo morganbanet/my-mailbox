@@ -2,7 +2,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod demo;
+mod diag;
 mod gmail;
+mod local;
+mod mailbox;
 mod model;
 mod store;
 
@@ -24,12 +27,14 @@ use tokio::sync::watch;
 
 use demo::Demo;
 use gmail::{Draft, Gmail, NewMail};
+use local::LocalStore;
+use mailbox::Mailbox;
 use model::{Folder, Letter, ListPage, Summary};
 use store::Account;
 
 #[derive(Clone)]
 enum Backend {
-    Gmail(Arc<Gmail>, Arc<watch::Sender<bool>>),
+    Gmail(Arc<Mailbox>, Arc<watch::Sender<bool>>),
     Demo(Arc<Mutex<Demo>>),
 }
 
@@ -69,21 +74,50 @@ fn backend(state: &AppState) -> Res<Backend> {
 
 fn stop_backend(app: &AppHandle) {
     let old = app.state::<AppState>().backend.lock().unwrap().take();
-    if let Some(Backend::Gmail(g, stop)) = old {
+    if let Some(Backend::Gmail(m, stop)) = old {
         let _ = stop.send(true);
-        tauri::async_runtime::spawn(async move { g.logout().await });
+        tauri::async_runtime::spawn(async move { m.gmail.logout().await });
     }
 }
 
-fn start_gmail(app: &AppHandle, account: Account) {
+/// Where this account's copy of the mailbox lives: %LOCALAPPDATA%\com.birdpost.mailbox\mail\<address>.
+fn mail_dir(app: &AppHandle, email: &str) -> Option<PathBuf> {
+    let safe: String = email.chars().map(|c| if c.is_ascii_alphanumeric() || "@._-+".contains(c) { c } else { '_' }).collect();
+    app.path().app_local_data_dir().ok().map(|d| d.join("mail").join(safe))
+}
+
+const DEFAULT_KEEP_DAYS: u32 = 365;
+
+fn keep_days(app: &AppHandle) -> u32 {
+    store::load(app).keep_days.unwrap_or(DEFAULT_KEEP_DAYS)
+}
+
+fn start_gmail(app: &AppHandle, account: Account) -> Res<()> {
     stop_backend(app);
+    let dir = mail_dir(app, &account.email).ok_or("No folder for the mail copy.")?;
+    let local = Arc::new(LocalStore::open(dir).map_err(|e| {
+        diag!("could not open the mail copy: {e:#}");
+        format!("Could not open the copy of your mail on this computer: {e:#}")
+    })?);
     let (tx, rx) = watch::channel(false);
-    let gmail = Arc::new(Gmail::new(account.clone()));
+    let (c1, c2) = (app.clone(), app.clone());
+    let mailbox = mailbox::start(
+        account.clone(),
+        local,
+        keep_days(app),
+        rx.clone(),
+        move || {
+            let _ = c1.emit_to("main", "mail:changed", ());
+        },
+        move |progress| {
+            let _ = c2.emit_to("main", "sync:progress", progress);
+        },
+    );
     let state = app.state::<AppState>();
-    *state.backend.lock().unwrap() = Some(Backend::Gmail(gmail, Arc::new(tx)));
+    *state.backend.lock().unwrap() = Some(Backend::Gmail(mailbox.clone(), Arc::new(tx)));
     state.pending.lock().unwrap().clear();
 
-    let (a1, a2, a3, a4) = (app.clone(), app.clone(), app.clone(), app.clone());
+    let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
     gmail::spawn_watcher(
         account,
         store::load(app).inbox_mark,
@@ -94,11 +128,10 @@ fn start_gmail(app: &AppHandle, account: Account) {
             a3.state::<AppState>().online.store(online, Ordering::Relaxed);
             let _ = a3.emit_to("main", "mail:status", if online { "online" } else { "offline" });
         },
-        move || {
-            let _ = a4.emit_to("main", "mail:changed", ());
-        },
+        move || mailbox.request_sync(&["inbox"]),
     );
     refresh_tray(app);
+    Ok(())
 }
 
 fn start_demo(app: &AppHandle) {
@@ -295,8 +328,7 @@ async fn sign_in(app: AppHandle, email: String, name: String, password: String) 
     let account = Account { email, name: name.trim().to_string(), password };
     Gmail::verify(&account).await.map_err(|e| format!("{e:#}"))?;
     store::save_account(&app, &account).map_err(|e| format!("{e:#}"))?;
-    start_gmail(&app, account);
-    Ok(())
+    start_gmail(&app, account)
 }
 
 #[tauri::command]
@@ -306,15 +338,139 @@ fn begin_demo(app: AppHandle) {
 
 #[tauri::command]
 fn sign_out(app: AppHandle) {
+    let email = store::load(&app).email;
     stop_backend(&app);
     store::clear_account(&app);
     refresh_tray(&app);
+    // Signing out takes your mail off this computer too.
+    if let Some(dir) = email.and_then(|e| mail_dir(&app, &e)) {
+        remove_dir_soon(dir);
+    }
+}
+
+/// Deletes a mail copy once the copy worker has let go of its files.
+fn remove_dir_soon(dir: PathBuf) {
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..40 {
+            if !dir.exists() || std::fs::remove_dir_all(&dir).is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        diag!("could not remove the old mail copy");
+    });
+}
+
+// ------------------------------------------------------------------------------------------
+// Settings
+// ------------------------------------------------------------------------------------------
+
+#[tauri::command]
+fn get_settings(app: AppHandle, state: State<'_, AppState>) -> serde_json::Value {
+    let settings = store::load(&app);
+    let backend = state.backend.lock().unwrap().clone();
+    let (storage, folder) = match &backend {
+        Some(Backend::Gmail(m, _)) => (Some(m.progress()), Some(m.store.dir().to_string_lossy().to_string())),
+        _ => (None, None),
+    };
+    json!({
+        "demo": matches!(backend, Some(Backend::Demo(_))),
+        "email": settings.email,
+        "name": settings.name,
+        "keepDays": settings.keep_days.unwrap_or(DEFAULT_KEEP_DAYS),
+        "chirp": settings.chirp.unwrap_or(true),
+        "autostart": app.autolaunch().is_enabled().unwrap_or(false),
+        "storage": storage,
+        "folder": folder,
+    })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsPatch {
+    name: Option<String>,
+    keep_days: Option<u32>,
+    chirp: Option<bool>,
+    autostart: Option<bool>,
+}
+
+#[tauri::command]
+fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: SettingsPatch) -> Res<()> {
+    if let Some(on) = patch.autostart {
+        let al = app.autolaunch();
+        if on { al.enable() } else { al.disable() }.map_err(err)?;
+    }
+    store::update(&app, |s| {
+        if let Some(name) = &patch.name {
+            s.name = Some(name.trim().to_string());
+        }
+        if let Some(days) = patch.keep_days {
+            s.keep_days = Some(days);
+        }
+        if let Some(on) = patch.chirp {
+            s.chirp = Some(on);
+        }
+    });
+    if let Some(Backend::Gmail(m, _)) = state.backend.lock().unwrap().clone() {
+        if let Some(name) = &patch.name {
+            m.gmail.set_name(name.trim());
+        }
+        if let Some(days) = patch.keep_days {
+            m.keep_days.store(days, Ordering::Relaxed);
+            m.request_sync(&[]); // download more, or trim, right away
+        }
+    }
+    refresh_tray(&app);
+    Ok(())
+}
+
+/// A new app password (say the old one was revoked in Google's settings).
+#[tauri::command]
+async fn change_password(app: AppHandle, password: String) -> Res<()> {
+    let mut account = store::load_account(&app).ok_or("Not signed in.")?;
+    let password: String = password.chars().filter(|c| !c.is_whitespace()).collect();
+    if password.len() < 8 {
+        return Err("Paste the 16-letter app password from your Google account.".into());
+    }
+    account.password = password;
+    Gmail::verify(&account).await.map_err(|e| format!("{e:#}"))?;
+    store::save_account(&app, &account).map_err(|e| format!("{e:#}"))?;
+    start_gmail(&app, account)
+}
+
+/// Throws the copy away and starts it again from Gmail.
+#[tauri::command]
+async fn reset_local_copy(app: AppHandle) -> Res<()> {
+    let account = store::load_account(&app).ok_or("Not signed in.")?;
+    let dir = mail_dir(&app, &account.email).ok_or("No mail folder.")?;
+    stop_backend(&app);
+    for _ in 0..40 {
+        if !dir.exists() || std::fs::remove_dir_all(&dir).is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    diag!("mail copy reset");
+    start_gmail(&app, account)
+}
+
+#[tauri::command]
+fn test_bird(app: AppHandle) {
+    send_test_bird(&app);
+}
+
+#[tauri::command]
+fn show_mail_folder(state: State<'_, AppState>) -> Res<()> {
+    if let Some(Backend::Gmail(m, _)) = state.backend.lock().unwrap().clone() {
+        tauri_plugin_opener::open_path(m.store.dir(), None::<&str>).map_err(err)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
 async fn folders(state: State<'_, AppState>) -> Res<Vec<Folder>> {
     match backend(&state)? {
-        Backend::Gmail(g, _) => g.folders().await.map_err(|e| format!("{e:#}")),
+        Backend::Gmail(m, _) => m.folders().await.map_err(|e| format!("{e:#}")),
         Backend::Demo(d) => Ok(d.lock().unwrap().folders()),
     }
 }
@@ -322,7 +478,7 @@ async fn folders(state: State<'_, AppState>) -> Res<Vec<Folder>> {
 #[tauri::command]
 async fn list(state: State<'_, AppState>, folder_id: String, page: u32, query: String) -> Res<ListPage> {
     match backend(&state)? {
-        Backend::Gmail(g, _) => g.list(&folder_id, page, &query).await.map_err(|e| format!("{e:#}")),
+        Backend::Gmail(m, _) => m.list(&folder_id, page, &query).await.map_err(|e| format!("{e:#}")),
         Backend::Demo(d) => Ok(d.lock().unwrap().list(&folder_id, &query)),
     }
 }
@@ -330,7 +486,7 @@ async fn list(state: State<'_, AppState>, folder_id: String, page: u32, query: S
 #[tauri::command]
 async fn open(state: State<'_, AppState>, folder_id: String, uid: u32) -> Res<Letter> {
     match backend(&state)? {
-        Backend::Gmail(g, _) => g.open(&folder_id, uid).await.map_err(|e| format!("{e:#}")),
+        Backend::Gmail(m, _) => m.open(&folder_id, uid).await.map_err(|e| format!("{e:#}")),
         Backend::Demo(d) => d.lock().unwrap().open(&folder_id, uid),
     }
 }
@@ -338,7 +494,7 @@ async fn open(state: State<'_, AppState>, folder_id: String, uid: u32) -> Res<Le
 #[tauri::command]
 async fn set_flag(state: State<'_, AppState>, folder_id: String, uid: u32, flag: String, on: bool) -> Res<()> {
     match backend(&state)? {
-        Backend::Gmail(g, _) => g.set_flag(&folder_id, uid, &flag, on).await.map_err(|e| format!("{e:#}")),
+        Backend::Gmail(m, _) => m.set_flag(&folder_id, uid, &flag, on).map_err(|e| format!("{e:#}")),
         Backend::Demo(d) => d.lock().unwrap().set_flag(uid, &flag, on),
     }
 }
@@ -353,7 +509,7 @@ async fn move_letter(state: State<'_, AppState>, folder_id: String, uid: u32, ta
         _ => return Err("Unknown destination".into()),
     };
     match backend(&state)? {
-        Backend::Gmail(g, _) => g.move_to(&folder_id, uid, target).await.map_err(|e| format!("{e:#}")),
+        Backend::Gmail(m, _) => m.move_to(&folder_id, uid, target).map_err(|e| format!("{e:#}")),
         Backend::Demo(d) => d.lock().unwrap().move_to(uid, target),
     }
 }
@@ -365,7 +521,15 @@ async fn send_letter(state: State<'_, AppState>, draft: Draft) -> Res<()> {
         draft.attachments.iter().map(PathBuf::from).filter(|p| picked.contains(p)).collect()
     };
     match backend(&state)? {
-        Backend::Gmail(g, _) => g.send(draft, attachments).await.map_err(|e| format!("{e:#}")),
+        Backend::Gmail(m, _) => {
+            let started = std::time::Instant::now();
+            let result = m.gmail.send(draft, attachments).await.map_err(|e| format!("{e:#}"));
+            if result.is_ok() {
+                m.request_sync(&["sent", "inbox"]);
+            }
+            diag!("smtp send {} in {}ms", if result.is_ok() { "ok" } else { "failed" }, started.elapsed().as_millis());
+            result
+        }
         Backend::Demo(d) => {
             tokio::time::sleep(Duration::from_millis(700)).await;
             d.lock().unwrap().send(&draft.to, &draft.subject, &draft.text);
@@ -399,7 +563,7 @@ async fn pick_files(app: AppHandle, state: State<'_, AppState>) -> Res<Vec<serde
 #[tauri::command]
 async fn save_attachment(app: AppHandle, state: State<'_, AppState>, folder_id: String, uid: u32, index: usize) -> Res<bool> {
     let (name, bytes) = match backend(&state)? {
-        Backend::Gmail(g, _) => g.attachment(&folder_id, uid, index).await.map_err(|e| format!("{e:#}"))?,
+        Backend::Gmail(m, _) => m.attachment(&folder_id, uid, index).await.map_err(|e| format!("{e:#}"))?,
         Backend::Demo(d) => d.lock().unwrap().attachment(uid, index)?,
     };
     let safe: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
@@ -416,7 +580,7 @@ async fn save_attachment(app: AppHandle, state: State<'_, AppState>, folder_id: 
 
 #[tauri::command]
 fn ui_log(level: String, msg: String) {
-    eprintln!("[ui:{level}] {msg}");
+    diag!("page {level}: {}", msg.chars().take(300).collect::<String>());
 }
 
 #[tauri::command]
@@ -644,12 +808,15 @@ fn main() {
         .manage(AppState::default())
         .setup(move |app| {
             let handle = app.handle().clone();
+            if let Ok(dir) = handle.path().app_log_dir() {
+                diag::init(dir);
+            }
             // Start the mailbox before any page loads: creating a WebView2 window pumps
             // messages, so the first page can ask "am I signed in?" before setup finishes.
             if force_demo {
                 start_demo(&handle);
             } else if let Some(account) = store::load_account(&handle) {
-                start_gmail(&handle, account);
+                let _ = start_gmail(&handle, account);
             }
             if !start_hidden {
                 build_main(&handle)?.show()?;
@@ -668,6 +835,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, sign_in, begin_demo, sign_out, folders, list, open, set_flag, move_letter,
             send_letter, pick_files, save_attachment, open_link, ui_log,
+            get_settings, update_settings, change_password, reset_local_copy, show_mail_folder, test_bird,
             bird_hitbox, bird_clicked, bird_ready, bird_shoo, bird_gone
         ])
         .build(tauri::generate_context!())

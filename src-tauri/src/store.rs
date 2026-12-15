@@ -29,6 +29,8 @@ pub struct Settings {
     pub name: Option<String>,
     pub chirp: Option<bool>,
     pub inbox_mark: Option<Mark>,
+    /// Keep whole copies of letters from the last N days (0 = forever).
+    pub keep_days: Option<u32>,
 }
 
 fn file(app: &AppHandle) -> Result<PathBuf> {

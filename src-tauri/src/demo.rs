@@ -127,6 +127,7 @@ impl Demo {
             messages: items.into_iter().map(Self::summary).collect(),
             page: 0,
             page_size: PAGE_SIZE,
+            copying: false,
         }
     }
 

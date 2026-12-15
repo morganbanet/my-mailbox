@@ -2,9 +2,9 @@
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use mail_parser::{AddressList, MessageParser};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Addr {
     pub name: String,
     pub address: String,
@@ -36,6 +36,8 @@ pub struct ListPage {
     pub total: u32,
     pub page: u32,
     pub page_size: u32,
+    /// The first copy of this folder is still on its way from Gmail.
+    pub copying: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]

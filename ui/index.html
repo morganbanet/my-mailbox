@@ -62,10 +62,16 @@
       </button>
       <h2 class="menu-title"><span>Today's Post</span></h2>
       <nav class="folders" id="folders"></nav>
+      <div class="menu-extra">
+        <button class="folder" id="settings-btn" title="Settings (,)">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8 V5.2 M12 18.8 V21.2 M2.8 12 H5.2 M18.8 12 H21.2 M5.5 5.5 L7.2 7.2 M16.8 16.8 L18.5 18.5 M5.5 18.5 L7.2 16.8 M16.8 7.2 L18.5 5.5"/><circle cx="12" cy="12" r="6.5"/></svg>
+          <span>Settings</span><span class="dots"></span>
+        </button>
+      </div>
       <div class="menu-foot">
         <div class="status" id="status"><span class="status-dot"></span><span class="status-text">Listening for birds…</span></div>
+        <div class="sync-line" id="sync-line"></div>
         <div class="account" id="account"></div>
-        <button class="link-btn small" id="sign-out-btn">Sign out</button>
       </div>
       <div class="cup-ring" aria-hidden="true"></div>
     </aside>
@@ -89,6 +95,57 @@
         <p>Pick a letter from the stack,<br>and take your time.</p>
       </div>
       <article class="letter-view" id="letter-view" hidden></article>
+    </section>
+
+    <section class="settings-view" id="settings-view" hidden>
+      <div class="settings-page">
+        <header class="settings-head">
+          <h2>Settings</h2>
+          <p>Make this little post office your own.</p>
+        </header>
+
+        <div class="settings-card">
+          <h3>Your account</h3>
+          <dl class="settings-facts"><dt>Gmail</dt><dd id="set-email"></dd></dl>
+          <label class="field"><span>Your name <small>(signs your letters)</small></span><input id="set-name" type="text" spellcheck="false" maxlength="80"></label>
+          <div class="settings-row" id="set-password-row">
+            <label class="field grow"><span>New app password <small>(only if you made a new one)</small></span><input id="set-password" type="password" placeholder="xxxx xxxx xxxx xxxx" autocomplete="off" spellcheck="false"></label>
+            <button class="ink-stamp" id="set-password-btn" type="button">Use it</button>
+          </div>
+          <p class="form-error" id="set-account-error" role="alert"></p>
+          <div class="settings-row end"><button class="link-btn" id="sign-out-btn" type="button">Sign out</button></div>
+        </div>
+
+        <div class="settings-card">
+          <h3>Letters on this computer</h3>
+          <p class="settings-note">Like a real post box, Bird Post keeps your mail here, so letters open at once and you can read them without the internet. Gmail stays the original.</p>
+          <label class="field"><span>Keep whole letters from the last</span>
+            <select id="set-keep">
+              <option value="30">month</option>
+              <option value="90">3 months</option>
+              <option value="365">year</option>
+              <option value="1825">5 years</option>
+              <option value="0">forever (everything)</option>
+            </select>
+          </label>
+          <p class="settings-note small">Older letters stay in your lists and are fetched from Gmail when you open them. Signing out removes the copy.</p>
+          <div class="storage">
+            <div class="storage-bar"><span id="set-bar"></span></div>
+            <p id="set-storage-text"></p>
+          </div>
+          <div class="settings-row">
+            <button class="link-btn small" id="set-show-folder" type="button">Show the folder</button>
+            <button class="link-btn small" id="set-reset" type="button">Copy everything afresh</button>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <h3>The bird</h3>
+          <label class="check"><input type="checkbox" id="set-chirp"><span>Chirp when a letter arrives</span></label>
+          <label class="check"><input type="checkbox" id="set-autostart"><span>Start Bird Post with Windows, so the bird can always find you</span></label>
+          <div class="settings-row"><button class="link-btn small" id="set-test-bird" type="button">Send a test bird</button></div>
+        </div>
+      </div>
     </section>
   </main>
 

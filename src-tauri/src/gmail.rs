@@ -14,17 +14,21 @@ use tokio::sync::{watch, Mutex};
 use tokio_rustls::rustls::{pki_types::ServerName, ClientConfig, RootCertStore};
 use tokio_rustls::{client::TlsStream, TlsConnector};
 
-use crate::model::{self, Folder, Letter, ListPage, Summary, PAGE_SIZE};
+use crate::local::HeaderRow;
+use crate::model::{self, Summary};
 use crate::store::{Account, Mark};
 
-type Session = async_imap::Session<TlsStream<TcpStream>>;
+pub(crate) type Session = async_imap::Session<TlsStream<TcpStream>>;
 
 const IMAP_HOST: &str = "imap.gmail.com";
 const SMTP_HOST: &str = "smtp.gmail.com";
 const LIST_QUERY: &str = "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])";
+/// What the list needs about a letter: just a few header lines, not the whole header block.
+pub(crate) const HEADER_QUERY: &str =
+    "(UID X-GM-MSGID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE CONTENT-TYPE)])";
 
-/// Our folder ids, their display names, and the IMAP special-use flag Gmail marks them with.
-const FOLDERS: &[(&str, &str)] = &[
+/// Our folder ids and their display names.
+pub(crate) const FOLDERS: &[(&str, &str)] = &[
     ("inbox", "Inbox"),
     ("starred", "Starred"),
     ("sent", "Sent"),
@@ -65,7 +69,7 @@ fn friendly(err: anyhow::Error) -> anyhow::Error {
     }
 }
 
-async fn connect(acct: &Account) -> Result<Session> {
+pub(crate) async fn connect(acct: &Account) -> Result<Session> {
     let run = async {
         let tcp = TcpStream::connect((IMAP_HOST, 993)).await.context("connecting to Gmail")?;
         let name = ServerName::try_from(IMAP_HOST).expect("valid host");
@@ -74,17 +78,23 @@ async fn connect(acct: &Account) -> Result<Session> {
         client.read_response().await.context("reading greeting")?;
         client.login(&acct.email, &acct.password).await.map_err(|(e, _)| anyhow!(e))
     };
-    tokio::time::timeout(Duration::from_secs(25), run)
+    let started = std::time::Instant::now();
+    let result = tokio::time::timeout(Duration::from_secs(25), run)
         .await
         .map_err(|_| anyhow!("Could not reach Gmail (timed out). Check your internet connection."))?
-        .map_err(friendly)
+        .map_err(friendly);
+    match &result {
+        Ok(_) => crate::diag!("imap connected in {}ms", started.elapsed().as_millis()),
+        Err(_) => crate::diag!("imap connect failed after {}ms", started.elapsed().as_millis()),
+    }
+    result
 }
 
-fn drain(s: &mut Session) {
+pub(crate) fn drain(s: &mut Session) {
     while s.unsolicited_responses.try_recv().is_ok() {}
 }
 
-fn has_flag(f: &Fetch, want: &Flag) -> bool {
+pub(crate) fn has_flag(f: &Fetch, want: &Flag) -> bool {
     f.flags().any(|x| &x == want)
 }
 
@@ -99,30 +109,61 @@ fn summarize(f: &Fetch) -> Option<Summary> {
     ))
 }
 
+pub(crate) fn header_row(f: &Fetch) -> Option<HeaderRow> {
+    let msgid = *f.gmail_msg_id()?;
+    let summary = summarize(f)?;
+    Some(HeaderRow::from_summary(summary, msgid, f.size.unwrap_or(0)))
+}
+
+/// True when Gmail answered "no" or "bad" (the command was refused), as opposed to the
+/// connection failing. Refused commands won't succeed by retrying.
+pub(crate) fn is_refusal(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref::<async_imap::error::Error>(), Some(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)))
+}
+
 fn imap_quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+/// The connection for things that can't wait: opening a letter that isn't on this computer yet,
+/// searching, and sending. Copying the mailbox happens on its own connection (see `sync`).
 pub struct Gmail {
     pub account: Account,
+    name: std::sync::RwLock<String>,
     session: Mutex<Option<Session>>,
     paths: Mutex<HashMap<String, String>>,
-    raw_cache: std::sync::Mutex<VecDeque<(String, u32, Arc<Vec<u8>>)>>,
+    raw_cache: std::sync::Mutex<VecDeque<(String, u32, Arc<Vec<u8>>, u64)>>,
 }
 
-/// Runs `$body` with a live session, reconnecting once if the connection had dropped.
+/// Runs IMAP commands on the shared connection. Every run has a time limit: a connection
+/// that stops answering is thrown away and the command retried once on a fresh one, instead
+/// of waiting for Windows to notice the connection is dead (which can take minutes).
+/// Timings go to the diagnostics log.
 macro_rules! with_session {
-    ($self:ident, $s:ident => $body:expr) => {{
+    ($self:ident, $op:expr, $limit:expr, $s:ident => $body:expr) => {{
         let mut attempt = 0;
         loop {
+            let asked = std::time::Instant::now();
             let mut guard = $self.session().await?;
+            let waited = asked.elapsed();
             let $s = guard.as_mut().expect("session");
-            let result: Result<_> = async { $body }.await;
+            let started = std::time::Instant::now();
+            let result: Result<_> = match tokio::time::timeout($limit, async { $body }).await {
+                Ok(r) => r,
+                Err(_) => Err(anyhow!("Gmail stopped answering ({} timed out).", $op)),
+            };
+            let took = started.elapsed();
             match result {
-                Ok(v) => break Ok(v),
+                Ok(v) => {
+                    if waited.as_millis() > 500 || took.as_millis() > 1500 {
+                        crate::diag!("imap {}: waited {}ms for the connection, Gmail took {}ms", $op, waited.as_millis(), took.as_millis());
+                    }
+                    break Ok(v);
+                }
                 Err(e) => {
-                    let text = format!("{e:#}");
-                    let protocol_error = text.contains("no response") || text.contains("bad response");
+                    let protocol_error = is_refusal(&e);
+                    crate::diag!("imap {} failed after {}ms (waited {}ms): {}", $op, took.as_millis(), waited.as_millis(),
+                        if protocol_error { "server refused" } else { "connection problem, reconnecting" });
                     if !protocol_error {
                         *guard = None; // connection is probably dead; reconnect next time
                     }
@@ -136,9 +177,14 @@ macro_rules! with_session {
     }};
 }
 
+/// Time limits for one IMAP round: short for small commands, long for whole letters.
+pub(crate) const QUICK: Duration = Duration::from_secs(20);
+pub(crate) const BULK: Duration = Duration::from_secs(120);
+
 impl Gmail {
     pub fn new(account: Account) -> Self {
         Self {
+            name: std::sync::RwLock::new(account.name.clone()),
             account,
             session: Mutex::new(None),
             paths: Mutex::new(HashMap::new()),
@@ -150,6 +196,11 @@ impl Gmail {
         let mut s = connect(account).await?;
         let _ = s.logout().await;
         Ok(())
+    }
+
+    /// The name letters are signed with; it can change in Settings while running.
+    pub fn set_name(&self, name: &str) {
+        *self.name.write().unwrap() = name.to_string();
     }
 
     async fn session(&self) -> Result<tokio::sync::MutexGuard<'_, Option<Session>>> {
@@ -165,152 +216,83 @@ impl Gmail {
         Ok(guard)
     }
 
+    /// Gmail's folder paths, asking Gmail if they aren't known yet.
+    pub async fn paths(&self) -> Result<HashMap<String, String>> {
+        drop(self.session().await?);
+        Ok(self.paths.lock().await.clone())
+    }
+
     async fn path(&self, folder_id: &str) -> Result<String> {
-        drop(self.session().await?); // make sure folders are known
-        self.paths
-            .lock()
-            .await
+        self.paths()
+            .await?
             .get(folder_id)
             .cloned()
             .ok_or_else(|| anyhow!("This Gmail account has no \"{folder_id}\" folder."))
     }
 
-    pub async fn folders(&self) -> Result<Vec<Folder>> {
-        let paths = { drop(self.session().await?); self.paths.lock().await.clone() };
-        let mut out = Vec::new();
-        for (id, name) in FOLDERS {
-            let Some(path) = paths.get(*id) else { continue };
-            let mut unread = 0;
-            if *id == "inbox" || *id == "spam" {
-                let p = path.clone();
-                unread = with_session!(self, s => {
-                    let st = s.status(&p, "(UNSEEN)").await?;
-                    drain(s);
-                    Ok(st.unseen.unwrap_or(0))
-                })
-                .unwrap_or(0);
-            }
-            out.push(Folder { id: id.to_string(), name: name.to_string(), unread });
+    /// Downloads one whole letter straight away (one that isn't on this computer yet).
+    /// Returns its bytes and Gmail message id.
+    pub async fn fetch_raw(&self, folder_id: &str, uid: u32) -> Result<(Arc<Vec<u8>>, u64)> {
+        if let Some(hit) = self.cached(folder_id, uid) {
+            return Ok(hit);
         }
-        Ok(out)
-    }
-
-    pub async fn list(&self, folder_id: &str, page: u32, query: &str) -> Result<ListPage> {
         let path = self.path(folder_id).await?;
-        let query = query.trim().to_string();
-        let (mut messages, total) = with_session!(self, s => {
-            let mailbox = s.select(&path).await?;
-            let mut out = Vec::new();
-            let total;
-            if !query.is_empty() {
-                let mut uids: Vec<u32> = s
-                    .uid_search(format!("CHARSET UTF-8 X-GM-RAW {}", imap_quote(&query)))
-                    .await?
-                    .into_iter()
-                    .collect();
-                uids.sort_unstable_by(|a, b| b.cmp(a));
-                total = uids.len() as u32;
-                let slice: Vec<String> = uids
-                    .iter()
-                    .skip((page * PAGE_SIZE) as usize)
-                    .take(PAGE_SIZE as usize)
-                    .map(|u| u.to_string())
-                    .collect();
-                if !slice.is_empty() {
-                    let fetched: Vec<Fetch> = s.uid_fetch(slice.join(","), LIST_QUERY).await?.try_collect().await?;
-                    out.extend(fetched.iter().filter_map(summarize));
-                }
-            } else {
-                total = mailbox.exists;
-                let end = total as i64 - (page * PAGE_SIZE) as i64;
-                if end >= 1 {
-                    let start = (end - PAGE_SIZE as i64 + 1).max(1);
-                    let fetched: Vec<Fetch> = s.fetch(format!("{start}:{end}"), LIST_QUERY).await?.try_collect().await?;
-                    out.extend(fetched.iter().filter_map(summarize));
-                }
-            }
-            drain(s);
-            Ok((out, total))
-        })?;
-        messages.sort_by(|a, b| b.uid.cmp(&a.uid));
-        Ok(ListPage { messages, total, page, page_size: PAGE_SIZE })
-    }
-
-    async fn raw(&self, folder_id: &str, uid: u32) -> Result<(Arc<Vec<u8>>, bool, bool)> {
-        let path = self.path(folder_id).await?;
-        let (raw, seen, flagged) = with_session!(self, s => {
+        let (raw, msgid) = with_session!(self, "open letter", BULK, s => {
             s.select(&path).await?;
-            let fetched: Vec<Fetch> = s.uid_fetch(uid.to_string(), "(UID FLAGS BODY.PEEK[])").await?.try_collect().await?;
+            let fetched: Vec<Fetch> = s.uid_fetch(uid.to_string(), "(UID X-GM-MSGID BODY.PEEK[])").await?.try_collect().await?;
             drain(s);
             let f = fetched
                 .into_iter()
                 .find(|f| f.uid == Some(uid))
                 .ok_or_else(|| anyhow!("That letter could not be found. It may have been moved."))?;
             let body = f.body().ok_or_else(|| anyhow!("That letter came back empty."))?.to_vec();
-            Ok((body, has_flag(&f, &Flag::Seen), has_flag(&f, &Flag::Flagged)))
+            Ok((body, f.gmail_msg_id().copied().unwrap_or(0)))
         })?;
         let raw = Arc::new(raw);
         let mut cache = self.raw_cache.lock().unwrap();
-        cache.retain(|(f, u, _)| !(f == folder_id && *u == uid));
-        cache.push_back((folder_id.to_string(), uid, raw.clone()));
+        cache.retain(|(f, u, _, _)| !(f == folder_id && *u == uid));
+        cache.push_back((folder_id.to_string(), uid, raw.clone(), msgid));
         while cache.len() > 20 {
             cache.pop_front();
         }
-        Ok((raw, seen, flagged))
+        Ok((raw, msgid))
     }
 
-    fn cached(&self, folder_id: &str, uid: u32) -> Option<Arc<Vec<u8>>> {
+    fn cached(&self, folder_id: &str, uid: u32) -> Option<(Arc<Vec<u8>>, u64)> {
         self.raw_cache
             .lock()
             .unwrap()
             .iter()
-            .find(|(f, u, _)| f == folder_id && *u == uid)
-            .map(|(_, _, r)| r.clone())
+            .find(|(f, u, _, _)| f == folder_id && *u == uid)
+            .map(|(_, _, r, m)| (r.clone(), *m))
     }
 
-    pub async fn open(&self, folder_id: &str, uid: u32) -> Result<Letter> {
-        let (raw, seen, flagged) = self.raw(folder_id, uid).await?;
-        if !seen {
-            let _ = self.set_flag(folder_id, uid, "seen", true).await;
-        }
-        model::letter_from_raw(folder_id, uid, &raw, flagged)
-    }
-
-    pub async fn attachment(&self, folder_id: &str, uid: u32, index: usize) -> Result<(String, Vec<u8>)> {
-        let raw = match self.cached(folder_id, uid) {
-            Some(r) => r,
-            None => self.raw(folder_id, uid).await?.0,
-        };
-        model::attachment_from_raw(&raw, index)
-    }
-
-    pub async fn set_flag(&self, folder_id: &str, uid: u32, flag: &str, on: bool) -> Result<()> {
-        let imap_flag = match flag {
-            "seen" => "\\Seen",
-            "starred" => "\\Flagged",
-            _ => bail!("Unknown flag {flag}"),
-        };
+    /// Gmail's own search (the same syntax as the Gmail search box). Newest first.
+    pub async fn search(&self, folder_id: &str, query: &str) -> Result<Vec<u32>> {
         let path = self.path(folder_id).await?;
-        let cmd = format!("{}FLAGS.SILENT ({imap_flag})", if on { "+" } else { "-" });
-        with_session!(self, s => {
+        let raw = format!("CHARSET UTF-8 X-GM-RAW {}", imap_quote(query));
+        with_session!(self, "search", QUICK, s => {
             s.select(&path).await?;
-            let _: Vec<Fetch> = s.uid_store(uid.to_string(), &cmd).await?.try_collect().await?;
+            let mut uids: Vec<u32> = s.uid_search(&raw).await?.into_iter().collect();
             drain(s);
-            Ok(())
+            uids.sort_unstable_by(|a, b| b.cmp(a));
+            Ok(uids)
         })
     }
 
-    pub async fn move_to(&self, folder_id: &str, uid: u32, target_id: &str) -> Result<()> {
+    /// Summaries for a few letters (search results not copied yet).
+    pub async fn fetch_headers(&self, folder_id: &str, uids: &[u32]) -> Result<Vec<HeaderRow>> {
+        if uids.is_empty() {
+            return Ok(vec![]);
+        }
         let path = self.path(folder_id).await?;
-        let target = self.path(target_id).await?;
-        with_session!(self, s => {
+        let set = uids.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+        with_session!(self, "fetch summaries", QUICK, s => {
             s.select(&path).await?;
-            s.uid_mv(uid.to_string(), &target).await?;
+            let fetched: Vec<Fetch> = s.uid_fetch(&set, HEADER_QUERY).await?.try_collect().await?;
             drain(s);
-            Ok(())
-        })?;
-        self.raw_cache.lock().unwrap().retain(|(f, u, _)| !(f == folder_id && *u == uid));
-        Ok(())
+            Ok(fetched.iter().filter_map(header_row).collect())
+        })
     }
 
     pub async fn send(&self, draft: Draft, attachments: Vec<PathBuf>) -> Result<()> {
@@ -318,10 +300,11 @@ impl Gmail {
         use lettre::transport::smtp::authentication::Credentials;
         use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
-        let me: Mailbox = if self.account.name.is_empty() {
+        let name = self.name.read().unwrap().clone();
+        let me: Mailbox = if name.is_empty() {
             self.account.email.parse()?
         } else {
-            Mailbox::new(Some(self.account.name.clone()), self.account.email.parse()?)
+            Mailbox::new(Some(name), self.account.email.parse()?)
         };
         let mut b = Message::builder().from(me).subject(draft.subject.clone());
         let mut any_to = false;
@@ -388,7 +371,7 @@ pub struct Draft {
     pub attachments: Vec<String>,
 }
 
-async fn resolve_folders(s: &mut Session) -> Result<HashMap<String, String>> {
+pub(crate) async fn resolve_folders(s: &mut Session) -> Result<HashMap<String, String>> {
     let names: Vec<_> = s.list(Some(""), Some("*")).await?.try_collect().await?;
     let mut map = HashMap::new();
     for n in &names {
@@ -444,7 +427,7 @@ pub fn spawn_watcher(
             on_status(false);
             match result {
                 Ok(()) => backoff = 3,
-                Err(e) => eprintln!("[watcher] {e:#}"),
+                Err(e) => crate::diag!("watcher: {}", if format!("{e:#}").contains("timed out") { "timed out" } else { "connection lost, retrying" }),
             }
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(backoff)) => {}
@@ -493,6 +476,7 @@ async fn watch_once(
         s = idle.done().await?;
         match response {
             IdleResponse::NewData(_) => {
+                crate::diag!("watcher: inbox changed");
                 drain(&mut s);
                 on_change();
                 check_new(&mut s, mark, false, on_mark, on_mail).await?;

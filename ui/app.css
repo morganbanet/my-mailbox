@@ -491,3 +491,58 @@ textarea.lined::placeholder { color: rgba(44,62,102,.35); }
 .toast.out { animation: toast-out .3s ease forwards; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(16px) rotate(-3deg); } }
 @keyframes toast-out { to { opacity: 0; transform: translateY(10px) rotate(2deg); } }
+
+/* ---------------------------------------------------------------------------------------
+   Settings, and the copy-progress line on the menu card
+   --------------------------------------------------------------------------------------- */
+.menu-extra { position: relative; z-index: 1; margin-top: 10px; padding-top: 8px; border-top: 1.5px dashed rgba(74,51,38,.2); }
+.menu-extra .folder { width: 100%; }
+.sync-line { margin-top: 3px; font: 15.5px/1.15 var(--hand); color: #5a3d2b; min-height: 1em; }
+.sync-line:empty { display: none; }
+.sync-line .pips { display: inline-block; width: 1.2em; text-align: left; }
+
+.envelopes.quiet .envelope { animation: none; }
+
+.settings-view { grid-column: 2 / -1; min-width: 0; overflow-y: auto; padding: 18px 26px 48px 18px; }
+.settings-page { max-width: 640px; margin: 0 auto; animation: unfold .38s cubic-bezier(.2,.8,.2,1) both; }
+.settings-head { padding: 4px 4px 10px; }
+.settings-head h2 { margin: 0; font: 600 28px/1.1 var(--serif-display); color: var(--coffee); }
+.settings-head p { margin: 2px 0 0; font: 19px/1.2 var(--hand); color: var(--ink-soft); }
+.settings-card {
+  position: relative;
+  margin: 14px 0 18px;
+  padding: 22px 30px 20px;
+  border-radius: 2px;
+  background: var(--grain), var(--fibers), linear-gradient(180deg, #fdf9ef 0%, #f7efdd 100%);
+  box-shadow: 0 1px 2px rgba(58,42,31,.12), 0 16px 32px -20px rgba(58,42,31,.5);
+}
+.settings-card:nth-of-type(2) { transform: rotate(-.25deg); }
+.settings-card:nth-of-type(3) { transform: rotate(.2deg); }
+.settings-card h3 { margin: 0 0 10px; font: 600 20px/1.2 var(--serif-display); color: #2f2118; }
+.settings-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0 0 4px; font: 13.5px/1.45 var(--type); color: var(--ink-soft); }
+.settings-facts dt { color: var(--ink-faint); text-transform: uppercase; letter-spacing: 1px; font-size: 11.5px; padding-top: 2px; }
+.settings-facts dd { margin: 0; word-break: break-all; color: var(--ink); }
+.settings-row { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; }
+.settings-row.end { justify-content: flex-end; }
+.settings-row .grow { flex: 1; min-width: 220px; }
+.settings-row .ink-stamp { margin-bottom: 14px; }
+.settings-note { margin: 0 0 6px; color: var(--ink-soft); font-size: 14.5px; }
+.settings-note.small { font-size: 13px; color: var(--ink-faint); font-style: italic; }
+.settings-card select {
+  font: 15px var(--type); color: var(--ink); padding: 5px 28px 5px 6px; margin-top: 4px;
+  border: 0; border-bottom: 1.5px solid rgba(111,68,40,.35); border-radius: 0; background: transparent;
+  appearance: none; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-soft) 50%), linear-gradient(135deg, var(--ink-soft) 50%, transparent 50%);
+  background-position: calc(100% - 13px) 55%, calc(100% - 8px) 55%; background-size: 5px 5px; background-repeat: no-repeat;
+}
+.settings-card select:focus { outline: none; border-bottom-color: var(--wax); }
+.check { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: 15px; color: var(--ink); cursor: pointer; }
+.check input { appearance: none; width: 18px; height: 18px; flex: none; margin: 0; border: 1.5px solid rgba(111,68,40,.5); border-radius: 3px; background: #fffaf0; display: grid; place-items: center; cursor: pointer; }
+.check input::after { content: ""; width: 10px; height: 5px; border: 2px solid var(--wax); border-top: 0; border-right: 0; transform: rotate(-45deg) translate(1px, -1px) scale(0); transition: transform .12s ease; }
+.check input:checked::after { transform: rotate(-45deg) translate(1px, -1px) scale(1); }
+.check input:focus-visible { outline: 2px solid rgba(168,53,42,.45); outline-offset: 2px; }
+.storage { margin: 12px 0 8px; }
+.storage-bar { height: 8px; border-radius: 4px; background: rgba(111,68,40,.12); overflow: hidden; box-shadow: inset 0 1px 2px rgba(58,42,31,.15); }
+.storage-bar span { display: block; height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, var(--sage), #8a9a74); transition: width .5s ease; }
+.storage p { margin: 6px 0 0; font: 13px/1.4 var(--type); color: var(--ink-soft); }
+.settings-card .link-btn:disabled, .settings-card input:disabled, .settings-card select:disabled { opacity: .5; cursor: default; }

@@ -9,10 +9,15 @@ async function makeApi() {
   const T = window.__TAURI__;
   if (!T) return (await import('./mock.js')).mockApi();
   const call = async (cmd, args) => {
+    const started = performance.now();
     try {
       return await T.core.invoke(cmd, args);
     } catch (e) {
       throw new Error(typeof e === 'string' ? e : e?.message || String(e));
+    } finally {
+      // Slow answers go to the diagnostics log (command name and time only).
+      const ms = Math.round(performance.now() - started);
+      if (ms > 2000 && cmd !== 'ui_log' && cmd !== 'pick_files') window.uiLog?.(`${cmd} took ${ms}ms`);
     }
   };
   const win = T.window.getCurrentWindow();
@@ -30,6 +35,12 @@ async function makeApi() {
     pickFiles: () => call('pick_files'),
     saveAttachment: (folderId, uid, index) => call('save_attachment', { folderId, uid, index }),
     openLink: (url) => call('open_link', { url }),
+    getSettings: () => call('get_settings'),
+    updateSettings: (patch) => call('update_settings', { patch }),
+    changePassword: (password) => call('change_password', { password }),
+    resetCopy: () => call('reset_local_copy'),
+    showMailFolder: () => call('show_mail_folder'),
+    testBird: () => call('test_bird'),
     on: (event, fn) => T.event.listen(event, (e) => fn(e.payload)),
     minimize: () => win.minimize(),
     toggleMaximize: () => win.toggleMaximize(),
@@ -56,6 +67,9 @@ const state = {
   draft: null,
   loadingList: false,
   listToken: 0,
+  view: 'mail',
+  copying: false,
+  progress: null,
 };
 
 // ------------------------------------------------------------------------------------------
@@ -197,6 +211,9 @@ async function enterOffice() {
   $('#account').textContent = state.account.email || '';
   $('#sign-out-btn').textContent = state.account.demo ? 'Leave the demo' : 'Sign out';
   setStatus(state.account.online !== false || state.account.demo);
+  showMail();
+  renderSync(null);
+  if (!state.account.demo) api.getSettings().then((s) => renderSync(s.storage)).catch(() => {});
   await Promise.all([loadFolders(), loadList({ reset: true })]);
 }
 
@@ -221,7 +238,7 @@ async function loadFolders() {
 function renderFolders() {
   $('#folders').innerHTML = state.folders
     .map((f) => `
-      <button class="folder ${f.id === state.folderId ? 'active' : ''}" data-folder="${f.id}">
+      <button class="folder ${state.view === 'mail' && f.id === state.folderId ? 'active' : ''}" data-folder="${f.id}">
         ${icon(f.id)}<span>${esc(f.name)}</span><span class="dots"></span>
         <span class="count ${f.unread ? '' : 'zero'}">${f.unread || '·'}</span>
       </button>`)
@@ -235,6 +252,7 @@ $('#folders').addEventListener('click', (e) => {
 });
 
 function switchFolder(id) {
+  showMail();
   state.folderId = id;
   state.selectedUid = null;
   state.letter = null;
@@ -264,7 +282,10 @@ async function loadList({ reset = false, more = false, quiet = false } = {}) {
     state.page = page;
     state.total = res.total;
     state.pageSize = res.pageSize;
+    state.copying = !!res.copying;
     state.messages = more ? [...state.messages, ...res.messages] : res.messages;
+    // A quiet refresh (the copy filling in) shouldn't replay the dealing animation.
+    $('#envelopes').classList.toggle('quiet', quiet && !reset);
     renderList();
   } catch (err) {
     if (token !== state.listToken) return;
@@ -285,14 +306,16 @@ function renderList() {
   $('#folder-sub').textContent = state.query
     ? `${state.total} ${state.total === 1 ? 'letter' : 'letters'} found in ${folderName(state.folderId)}`
     : state.total === 0
-      ? 'Nothing here yet'
+      ? (state.copying ? 'On its way from Gmail…' : 'Nothing here yet')
       : unread
         ? `${unread} still sealed, ${state.total} in all`
         : `${state.total} ${state.total === 1 ? 'letter' : 'letters'}, all opened`;
 
   const box = $('#envelopes');
   if (!state.messages.length) {
-    box.innerHTML = `<p class="stack-empty">${state.query ? 'No letters match that.' : 'No letters here.<br>The bird is resting.'}</p>`;
+    box.innerHTML = `<p class="stack-empty">${state.query ? 'No letters match that.'
+      : state.copying ? 'Fetching your letters from Gmail.<br>They’ll appear in a moment.'
+      : 'No letters here.<br>The bird is resting.'}</p>`;
   } else {
     const outgoing = OUTGOING.has(state.folderId);
     box.innerHTML = state.messages.map((m, i) => envelopeHTML(m, outgoing, i)).join('');
@@ -475,17 +498,28 @@ function htmlFrame(html, showImages) {
       img { max-width: 100%; height: auto; }
       table { max-width: 100% !important; }
       a { color: #a8352a; }
+      html, body { height: auto !important; min-height: 0 !important; }
       ${showImages ? '' : 'img:not([src^="data:"]) { visibility: hidden; }'}
       blockquote { margin: 0 0 0 4px; padding-left: 12px; border-left: 2px solid rgba(111,68,40,.25); color: #7a6250; }
     </style></head><body>${html}</body></html>`;
   frame.addEventListener('load', () => {
     const doc = frame.contentDocument;
     if (!doc) return;
+    // Size the frame to the letter. Measured from the body (html/body are forced to
+    // height:auto above), and only on a real change, once per frame: emails styled at
+    // height:100% would otherwise grow the frame forever.
+    let queued = false;
     const fit = () => {
-      frame.style.height = `${Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight || 0) + 4}px`;
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        const want = Math.ceil(doc.body?.scrollHeight || doc.documentElement.scrollHeight) + 4;
+        if (Math.abs(want - frame.offsetHeight) > 2) frame.style.height = `${want}px`;
+      });
     };
     fit();
-    new ResizeObserver(fit).observe(doc.documentElement);
+    if (doc.body) new ResizeObserver(fit).observe(doc.body);
     doc.querySelectorAll('img').forEach((img) => img.addEventListener('load', fit));
     doc.addEventListener('click', (e) => {
       const a = e.target.closest && e.target.closest('a[href]');
@@ -766,6 +800,7 @@ document.addEventListener('keydown', (e) => {
     Delete: () => doAction(state.folderId === 'trash' ? 'restore' : 'trash'),
     '#': () => doAction('trash'),
     '/': () => $('#search').focus(),
+    ',': () => showSettings(),
     j: () => step(1),
     k: () => step(-1),
     ArrowDown: () => step(1),
@@ -814,6 +849,7 @@ api.on('mail:openFromBird', async ({ uid }) => {
   if ($('#office').hidden) return;
   $('#search').value = '';
   state.query = '';
+  showMail();
   if (state.folderId !== 'inbox') {
     state.folderId = 'inbox';
     renderFolders();
@@ -822,6 +858,145 @@ api.on('mail:openFromBird', async ({ uid }) => {
   if (uid) openLetter(uid);
   else if (state.messages[0]) openLetter(state.messages[0].uid);
 });
+
+
+// ------------------------------------------------------------------------------------------
+// Settings
+// ------------------------------------------------------------------------------------------
+
+function showMail() {
+  if (state.view === 'mail') return;
+  state.view = 'mail';
+  $('#settings-view').hidden = true;
+  $('#stack').hidden = false;
+  $('#desk').hidden = false;
+  $('#settings-btn').classList.remove('active');
+  renderFolders();
+}
+
+async function showSettings() {
+  state.view = 'settings';
+  $('#stack').hidden = true;
+  $('#desk').hidden = true;
+  $('#settings-view').hidden = false;
+  $('#settings-btn').classList.add('active');
+  $('#set-account-error').textContent = '';
+  $('#set-password').value = '';
+  renderFolders();
+  try {
+    fillSettings(await api.getSettings());
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+function fillSettings(s) {
+  state.settings = s;
+  $('#set-email').textContent = s.demo ? 'demo (you@example.com)' : s.email || '';
+  $('#set-name').value = s.name || '';
+  $('#set-keep').value = String(s.keepDays);
+  $('#set-chirp').checked = !!s.chirp;
+  $('#set-autostart').checked = !!s.autostart;
+  $('#set-password-row').hidden = s.demo;
+  for (const id of ['#set-name', '#set-keep', '#set-show-folder', '#set-reset']) $(id).disabled = s.demo;
+  renderStorage(s.storage);
+}
+
+const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+const bytesText = (n) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : formatSize(n));
+
+function renderStorage(p) {
+  const text = $('#set-storage-text');
+  const bar = $('#set-bar');
+  if (!p) {
+    text.textContent = state.settings?.demo ? 'The demo’s letters live in memory; nothing is stored.' : '';
+    bar.style.width = '0';
+    return;
+  }
+  const lines = [`${plural(p.letters, 'letter')} listed · ${plural(p.kept, 'kept whole', 'kept whole')} · ${bytesText(p.bytes)} on this computer`];
+  if (p.stage === 'listing') lines.push(`Sorting the post from Gmail… ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`);
+  else if (p.stage === 'copying') lines.push(`Copying letters… ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`);
+  else if (p.stage === 'offline') lines.push('Gmail can’t be reached; reading from this computer.');
+  else if (p.stage === 'done') lines.push('Up to date.');
+  text.innerHTML = lines.map(esc).join('<br>');
+  const frac = p.stage === 'done' ? 1 : p.total ? p.done / p.total : 0;
+  bar.style.width = `${Math.round(Math.min(1, frac) * 100)}%`;
+}
+
+/** The menu card's quiet progress line. */
+function renderSync(p) {
+  state.progress = p;
+  const line = $('#sync-line');
+  if (!p || state.account?.demo) return void (line.textContent = '');
+  if (p.stage === 'listing') line.textContent = `Sorting the post… ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`;
+  else if (p.stage === 'copying') line.textContent = `Copying letters… ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`;
+  else if (p.stage === 'offline') line.textContent = 'Reading from this computer';
+  else line.textContent = p.kept ? `${p.kept.toLocaleString()} letters kept here` : '';
+  if (state.view === 'settings') renderStorage(p);
+}
+
+async function saveSetting(patch, message) {
+  try {
+    await api.updateSettings(patch);
+    if (message) toast(message);
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+$('#settings-btn').addEventListener('click', () => (state.view === 'settings' ? showMail() : showSettings()));
+
+$('#set-name').addEventListener('change', (e) => {
+  const name = e.target.value.trim();
+  state.account.name = name;
+  saveSetting({ name }, name ? `Your letters will be signed “${name}”` : 'Letters will carry just your address');
+});
+$('#set-name').addEventListener('keydown', (e) => e.key === 'Enter' && e.target.blur());
+
+$('#set-keep').addEventListener('change', (e) => {
+  const days = Number(e.target.value);
+  const label = e.target.selectedOptions[0].textContent;
+  saveSetting({ keepDays: days }, days ? `Keeping whole letters from the last ${label}` : 'Keeping every letter on this computer');
+});
+
+$('#set-chirp').addEventListener('change', (e) => saveSetting({ chirp: e.target.checked }, e.target.checked ? 'The bird will chirp' : 'The bird will arrive quietly'));
+$('#set-autostart').addEventListener('change', (e) => saveSetting({ autostart: e.target.checked }, e.target.checked ? 'Bird Post will start with Windows' : 'Bird Post won’t start with Windows'));
+
+$('#set-password-btn').addEventListener('click', async () => {
+  const btn = $('#set-password-btn');
+  const input = $('#set-password');
+  $('#set-account-error').textContent = '';
+  if (!input.value.trim()) return input.focus();
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  try {
+    await api.changePassword(input.value);
+    input.value = '';
+    toast('New app password accepted');
+  } catch (err) {
+    $('#set-account-error').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Use it';
+  }
+});
+$('#set-password').addEventListener('keydown', (e) => e.key === 'Enter' && $('#set-password-btn').click());
+
+$('#set-show-folder').addEventListener('click', () => api.showMailFolder().catch((err) => toast(err.message, 'error')));
+$('#set-reset').addEventListener('click', async () => {
+  if (!confirm('Delete the copy on this computer and fetch everything from Gmail again?\n\nYour mail in Gmail is not touched.')) return;
+  try {
+    await api.resetCopy();
+    toast('Starting the copy afresh');
+    fillSettings(await api.getSettings());
+    loadList({ reset: true });
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+});
+$('#set-test-bird').addEventListener('click', () => api.testBird().then(() => toast('A bird is on its way. Look at your desktop!')).catch((err) => toast(err.message, 'error')));
+
+api.on('sync:progress', (p) => renderSync(p));
 
 // ------------------------------------------------------------------------------------------
 // Start
