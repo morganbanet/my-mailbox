@@ -769,17 +769,24 @@ function htmlFrame(html, showImages) {
   frame.addEventListener('load', () => {
     const doc = frame.contentDocument;
     if (!doc) return;
-    // Size the frame to the letter. Measured from the body (html/body are forced to
-    // height:auto above), and only on a real change, once per frame: emails styled at
-    // height:100% would otherwise grow the frame forever.
+    // Size the frame to the letter. Many newsletters size a wrapper to the window
+    // (min-height:100vh, height:100%), and in a frame that grows to fit, "the window" is the
+    // frame itself: each fit made the wrapper taller and the letter grew forever. So measure
+    // with the frame collapsed to nothing, where those wrappers have no height to borrow,
+    // then set the real height before anything is drawn. The reading pane's scroll is kept.
     let queued = false;
     const fit = () => {
       if (queued) return;
       queued = true;
       requestAnimationFrame(() => {
         queued = false;
+        const pane = frame.closest('.desk');
+        const top = pane?.scrollTop;
+        const was = frame.style.height;
+        frame.style.height = '0px';
         const want = Math.ceil(doc.body?.scrollHeight || doc.documentElement.scrollHeight) + 4;
-        if (Math.abs(want - frame.offsetHeight) > 2) frame.style.height = `${want}px`;
+        frame.style.height = Math.abs(want - (parseFloat(was) || 0)) > 2 ? `${want}px` : was;
+        if (pane && pane.scrollTop !== top) pane.scrollTop = top;
       });
     };
     themeFrame(frame);

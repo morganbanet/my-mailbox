@@ -13,7 +13,7 @@ mod vault;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -57,6 +57,8 @@ struct AppState {
     /// Set when the bird is clicked before the mail window exists: (uid to open).
     open_on_start: Mutex<Option<Option<u32>>>,
     main_building: AtomicBool,
+    /// Bumped on every move or resize of the mail window; the place is saved once it settles.
+    place_moves: AtomicU32,
     online: AtomicBool,
     /// Only files the user picked in the file dialog may be attached.
     picked: Mutex<HashSet<PathBuf>>,
@@ -1760,6 +1762,57 @@ fn is_app_url(url: &tauri::Url) -> bool {
 /// Keeps WebView2's defaults and lets the bird chirp without a click first.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
 
+/// Puts a rebuilt mail window back where it was, at the size it was, if that spot is
+/// still on one of the screens (a monitor may have been unplugged since).
+fn restore_window_place(window: &WebviewWindow, place: Option<store::WindowPlace>) {
+    let Some(p) = place else { return };
+    let on_screen = window.available_monitors().unwrap_or_default().iter().any(|m| {
+        let (pos, size) = (m.position(), m.size());
+        // the title bar's middle must be on this screen, so the window can be grabbed
+        let (cx, cy) = (p.x + p.width as i32 / 2, p.y + 20);
+        cx >= pos.x && cx < pos.x + size.width as i32 && cy >= pos.y && cy < pos.y + size.height as i32
+    });
+    if !on_screen || p.width < 200 || p.height < 200 {
+        return;
+    }
+    let _ = window.set_size(PhysicalSize::new(p.width, p.height));
+    let _ = window.set_position(PhysicalPosition::new(p.x, p.y));
+    if p.maximized {
+        let _ = window.maximize();
+    }
+}
+
+/// Moves and resizes come in bursts while dragging: save the place once it has settled.
+fn note_window_place(app: &AppHandle, window: &WebviewWindow) {
+    let moves = app.state::<AppState>().place_moves.fetch_add(1, Ordering::SeqCst) + 1;
+    let (app, window) = (app.clone(), window.clone());
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        if app.state::<AppState>().place_moves.load(Ordering::SeqCst) == moves {
+            save_window_place(&app, &window);
+        }
+    });
+}
+
+fn save_window_place(app: &AppHandle, window: &WebviewWindow) {
+    if window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    let prev = store::load(app).window;
+    let maximized = window.is_maximized().unwrap_or(false);
+    let place = match (maximized, prev) {
+        // Maximized: remember that, but keep the last normal size for when it's restored.
+        (true, Some(p)) => store::WindowPlace { maximized: true, ..p },
+        _ => {
+            let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) else { return };
+            store::WindowPlace { x: pos.x, y: pos.y, width: size.width, height: size.height, maximized }
+        }
+    };
+    if prev != Some(place) {
+        store::update(app, |s| s.window = Some(place));
+    }
+}
+
 fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("My Mailbox")
@@ -1784,6 +1837,7 @@ fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Some(icon) = theme_icon(&theme(app)) {
         let _ = main.set_icon(icon);
     }
+    restore_window_place(&main, store::load(app).window);
     set_window_corners(&main, store::load(app).rounded.unwrap_or(true));
     let handle = app.clone();
     let window = main.clone();
@@ -1796,7 +1850,11 @@ fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         };
         match event {
             WindowEvent::Resized(_) if window.is_minimized().unwrap_or(false) => lock_if(|s| s.lock_on_minimize),
-            WindowEvent::CloseRequested { .. } => lock_if(|s| s.lock_on_hide),
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) => note_window_place(&handle, &window),
+            WindowEvent::CloseRequested { .. } => {
+                save_window_place(&handle, &window);
+                lock_if(|s| s.lock_on_hide)
+            }
             _ => {}
         }
         if let WindowEvent::Focused(true) = event {

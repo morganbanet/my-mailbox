@@ -38,6 +38,18 @@ pub struct SavedAccount {
     pub chirp: Option<bool>,
 }
 
+/// The mail window's last normal size and place, in physical pixels.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowPlace {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -74,6 +86,9 @@ pub struct Settings {
     /// Lock when the window is closed to the tray.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock_on_hide: Option<bool>,
+    /// Where the mail window was and how big, so it opens the same way next time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowPlace>,
     /// A folder of your choosing for the mail copies (None = the app's own folder).
     pub mail_root: Option<String>,
     /// You switched off starting with Windows (it's on unless you do).
