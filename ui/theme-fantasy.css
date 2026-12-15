@@ -1,0 +1,331 @@
+/* =========================================================================================
+   Fantasy: a war camp's dispatch box. Blackened, riveted iron for the frame, a crimson war
+   banner trimmed in tarnished gold for the sidebar, scorched parchment for every letter,
+   and blood-red wax stamped with crossed swords. Embers drift up from the fire.
+   Scoped to :root[data-theme="fantasy"].
+   ========================================================================================= */
+
+:root[data-theme="fantasy"] {
+  --linen: #cbb88f;
+  --paper: #efe2c0;
+  --paper-2: #e2cfa2;
+  --paper-edge: #b8996a;
+  --kraft: #6e1014;
+  --kraft-2: #3e080a;
+  --ink: #1c120c;
+  --ink-soft: #4a3424;
+  --ink-faint: #7a6048;
+  --coffee: #5a0d10;
+  --latte: #a8823c;
+  --wax: #7c0f10;
+  --wax-dark: #3e0507;
+  --sage: #4f5a2e;
+  --airmail-red: #7a1418;
+  --airmail-blue: #1c1a18;
+  --gold: #b8913f;
+  --gold-soft: #dcc48a;
+  --iron: #2b2724;
+  --bone: #e8d6ae;
+
+  --seal: url("img/war-seal.svg");
+  /* old parchment, darker and scorched toward the edges */
+  --parchment: radial-gradient(ellipse at 50% 42%, #f3e7c8 0%, #e6d3a8 55%, #c9ab78 88%, #a5814f 100%);
+  --scorch: inset 0 0 0 1px rgba(60,28,8,.55), inset 0 0 14px rgba(70,32,8,.45), inset 0 0 3px rgba(30,12,2,.6);
+  --shadow-paper: 0 1px 2px rgba(0,0,0,.5), 0 10px 20px -10px rgba(0,0,0,.85);
+  --shadow-lift: 0 2px 4px rgba(0,0,0,.5), 0 18px 32px -14px rgba(0,0,0,.95);
+  --rivet: radial-gradient(circle, #d2cabd 0 1.4px, #8a8278 2.4px, #3a3531 3.6px, #0b0908 4.3px, transparent 4.8px);
+}
+
+/* ---------------------------------------------------------------- the frame: blackened iron */
+
+:root[data-theme="fantasy"] { --env-paper: #1d1916; }
+:root[data-theme="fantasy"] .env-back {
+  background:
+    radial-gradient(ellipse at 50% 115%, rgba(170,58,18,.38) 0%, rgba(120,30,10,.12) 40%, transparent 65%),
+    var(--grain), var(--grain),
+    linear-gradient(180deg, #2a2522 0%, #1c1816 55%, #141110 100%);
+  box-shadow: inset 0 0 0 1.5px #050403, inset 0 0 70px rgba(0,0,0,.7);
+}
+/* a riveted iron band around the edge */
+:root[data-theme="fantasy"] .env-back::before {
+  inset: 5px; opacity: 1; border-image: none;
+  border: 11px solid #34302c; border-radius: calc(7px * var(--round));
+  box-shadow: inset 0 0 0 1px #5d5650, 0 0 0 1px #0b0908, inset 0 2px 3px rgba(0,0,0,.6);
+}
+:root[data-theme="fantasy"] .env-back::after {
+  content: ""; position: absolute; inset: 5px; pointer-events: none; border-radius: calc(7px * var(--round));
+  background:
+    var(--rivet) 0 0 / 52px 11px repeat-x,
+    var(--rivet) 0 100% / 52px 11px repeat-x,
+    var(--rivet) 0 0 / 11px 52px repeat-y,
+    var(--rivet) 100% 0 / 11px 52px repeat-y,
+    /* embers rising from the fire below */
+    radial-gradient(1.8px 1.8px at 30px 330px, rgba(255,150,60,.85), transparent) 0 0 / 260px 420px,
+    radial-gradient(1.3px 1.3px at 150px 210px, rgba(255,110,40,.7), transparent) 0 0 / 260px 420px,
+    radial-gradient(1.6px 1.6px at 215px 390px, rgba(255,190,90,.75), transparent) 0 0 / 260px 420px,
+    radial-gradient(1.1px 1.1px at 95px 60px, rgba(255,120,50,.5), transparent) 0 0 / 260px 420px;
+  animation: embers 16s linear infinite;
+}
+@keyframes embers {
+  from { background-position: 0 0, 0 100%, 0 0, 100% 0, 0 0, 0 0, 0 0, 0 0; }
+  to   { background-position: 0 0, 0 100%, 0 0, 100% 0, -30px -420px, 20px -420px, -10px -420px, 25px -420px; }
+}
+@media (prefers-reduced-motion: reduce) { :root[data-theme="fantasy"] .env-back::after { animation: none; } }
+:root.maximized[data-theme="fantasy"] .env-back::before,
+:root.maximized[data-theme="fantasy"] .env-back::after { display: none; }
+
+:root[data-theme="fantasy"] ::selection { background: rgba(124,15,16,.35); }
+:root[data-theme="fantasy"] ::-webkit-scrollbar-thumb { background-color: rgba(200,180,140,.25); }
+:root[data-theme="fantasy"] ::-webkit-scrollbar-thumb:hover { background-color: rgba(200,180,140,.42); }
+
+/* ---------------------------------------------------------------- title bar */
+
+:root[data-theme="fantasy"] .titlebar { background: transparent; box-shadow: none; border-bottom: 1px solid rgba(0,0,0,.6); }
+:root[data-theme="fantasy"] .brand-name { color: var(--bone); font-variant: small-caps; letter-spacing: .06em; }
+:root[data-theme="fantasy"] .brand-tag { color: #d0453a; }
+:root[data-theme="fantasy"] .search {
+  background: var(--grain), linear-gradient(180deg, #e6d3a8, #f0e3c2);
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.45), 0 0 0 1px #0b0908, 0 0 0 2px #4a443e;
+}
+:root[data-theme="fantasy"] .search input { color: var(--ink); }
+:root[data-theme="fantasy"] .win-btn svg { stroke: #cdbf9f; }
+:root[data-theme="fantasy"] .win-btn:hover { background: rgba(232,214,174,.1); }
+:root[data-theme="fantasy"] .win-close:hover { background: var(--wax); }
+
+/* ---------------------------------------------------------------- sidebar: a crimson war banner */
+
+:root[data-theme="fantasy"] .menu-card {
+  background:
+    var(--grain),
+    repeating-linear-gradient(90deg, rgba(0,0,0,.06) 0 2px, transparent 2px 5px),
+    radial-gradient(ellipse at 30% 0%, rgba(255,120,90,.1) 0%, transparent 55%),
+    linear-gradient(172deg, #651216 0%, #4c0b0e 45%, #2c0507 100%);
+  box-shadow: inset 0 0 0 3px #3e080a, inset 0 0 0 5px rgba(184,145,63,.75), inset 0 0 30px rgba(0,0,0,.45),
+    0 0 0 1px #0b0908, 0 16px 30px -14px rgba(0,0,0,.95);
+  color: var(--bone);
+}
+:root[data-theme="fantasy"] .menu-card::after { border-color: rgba(184,145,63,.5); border-style: solid; }
+:root[data-theme="fantasy"] .menu-title { color: var(--gold-soft); font-variant: small-caps; letter-spacing: .05em; }
+:root[data-theme="fantasy"] .menu-title::before,
+:root[data-theme="fantasy"] .menu-title::after { color: rgba(184,145,63,.7); }
+:root[data-theme="fantasy"] .folder { color: #ecdcb8; }
+:root[data-theme="fantasy"] .folder svg { stroke: var(--gold-soft); }
+:root[data-theme="fantasy"] .folder .dots { border-bottom-color: rgba(220,196,138,.25); }
+:root[data-theme="fantasy"] .folder:hover { background: rgba(0,0,0,.18); }
+:root[data-theme="fantasy"] .folder.active {
+  background: var(--grain), var(--parchment); color: var(--ink);
+  box-shadow: var(--scorch), 0 2px 4px rgba(0,0,0,.6);
+}
+:root[data-theme="fantasy"] .folder.active svg { stroke: var(--wax); }
+:root[data-theme="fantasy"] .folder.active .dots { border-bottom-color: rgba(60,28,8,.35); }
+/* unread counts on little iron plates */
+:root[data-theme="fantasy"] .folder .count:not(.zero) {
+  min-width: 26px; padding: 3px 6px 2px; border-radius: calc(3px * var(--round)); text-align: center;
+  background: linear-gradient(180deg, #3d3834, #201c19); color: #f0dcb0; font-size: 12px;
+  box-shadow: 0 0 0 1px #0b0908, inset 0 1px 0 rgba(255,255,255,.12);
+}
+:root[data-theme="fantasy"] .folder .count.zero { color: rgba(220,196,138,.4); }
+:root[data-theme="fantasy"] .menu-extra { border-top-color: rgba(184,145,63,.35); }
+:root[data-theme="fantasy"] .menu-foot { border-top-color: rgba(184,145,63,.35); color: #e0cda4; }
+:root[data-theme="fantasy"] .sync-line { color: #e0cda4; }
+:root[data-theme="fantasy"] .cup-ring { display: none; }
+:root[data-theme="fantasy"] .menu-card .link-btn { color: var(--gold-soft); }
+
+:root[data-theme="fantasy"] .write-btn {
+  background: var(--grain), var(--parchment);
+  box-shadow: var(--scorch), 0 6px 14px -6px rgba(0,0,0,.9);
+  color: var(--ink);
+}
+:root[data-theme="fantasy"] .write-icon {
+  width: 34px; height: 34px; margin: -3px -2px -3px -4px;
+  background: var(--seal) center / contain no-repeat; box-shadow: none;
+  filter: drop-shadow(0 1px 1px rgba(0,0,0,.6));
+}
+:root[data-theme="fantasy"] .write-icon svg { stroke: #f3d6c8; width: 15px; height: 15px; }
+
+/* ---------------------------------------------------------------- what sits on the iron */
+
+:root[data-theme="fantasy"] .stack-head h2,
+:root[data-theme="fantasy"] .settings-head h2 { color: var(--bone); font-variant: small-caps; letter-spacing: .04em; text-shadow: 0 2px 2px rgba(0,0,0,.6); }
+:root[data-theme="fantasy"] .stack-head p,
+:root[data-theme="fantasy"] .settings-head p { color: #b8a684; }
+:root[data-theme="fantasy"] .stack-empty,
+:root[data-theme="fantasy"] .loading-note,
+:root[data-theme="fantasy"] .desk-empty,
+:root[data-theme="fantasy"] .thread-label { color: #b8a684; }
+:root[data-theme="fantasy"] .stack-foot .link-btn,
+:root[data-theme="fantasy"] .welcome-back { color: var(--gold-soft); text-decoration-color: rgba(220,196,138,.45); }
+:root[data-theme="fantasy"] .stamps-row .ink-stamp {
+  color: #e8d6ae; border-color: #0b0908;
+  background: linear-gradient(180deg, #3d3834, #24201d);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 1px 2px rgba(0,0,0,.6);
+}
+:root[data-theme="fantasy"] .stamps-row .ink-stamp:hover { background: linear-gradient(180deg, #4a443f, #2c2723); }
+:root[data-theme="fantasy"] .stamps-row .ink-stamp.red { color: #f0a094; background: linear-gradient(180deg, #5e1013, #3a070a); }
+:root[data-theme="fantasy"] .stamps-row .ink-stamp.on { color: #1c120c; background: linear-gradient(180deg, #d8b56a, #a8823c); }
+
+/* ---------------------------------------------------------------- envelopes: scorched parchment */
+
+:root[data-theme="fantasy"] .envelope,
+:root[data-theme="fantasy"] .envelope:nth-child(3n+2),
+:root[data-theme="fantasy"] .envelope:nth-child(5n+4) {
+  background: var(--grain), var(--fibers), var(--parchment);
+  box-shadow: var(--scorch), var(--shadow-paper);
+  overflow: visible;
+}
+:root[data-theme="fantasy"] .envelope:nth-child(3n+2) { background: var(--grain), var(--fibers), radial-gradient(ellipse at 45% 38%, #f1e3c0 0%, #e1cc9c 55%, #c4a472 88%, #9e7a48 100%); }
+:root[data-theme="fantasy"] .envelope:nth-child(5n+4) { background: var(--grain), var(--fibers), radial-gradient(ellipse at 55% 45%, #efe0bc 0%, #ddc796 55%, #c0a06c 88%, #997544 100%); }
+:root[data-theme="fantasy"] .envelope::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: calc(3px * var(--round));
+  background:
+    linear-gradient(to bottom right, transparent calc(50% - .8px), rgba(70,32,8,.3) 50%, transparent calc(50% + .8px)) left top / 50% 60% no-repeat,
+    linear-gradient(to bottom left, transparent calc(50% - .8px), rgba(70,32,8,.3) 50%, transparent calc(50% + .8px)) right top / 50% 60% no-repeat;
+}
+:root[data-theme="fantasy"] .envelope.selected { box-shadow: var(--scorch), var(--shadow-lift), 0 0 0 2px #7c0f10, 0 0 0 3px #0b0908; }
+:root[data-theme="fantasy"] .envelope.airmail {
+  border-image: repeating-linear-gradient(45deg, #7a1418 0 9px, #e6d3a8 9px 14px, #1c1a18 14px 23px, #e6d3a8 23px 28px) 5;
+}
+:root[data-theme="fantasy"] .env-from { color: #1c120c; }
+:root[data-theme="fantasy"] .env-subject { color: #4a3424; }
+:root[data-theme="fantasy"] .envelope.unread .env-subject { color: #1c120c; }
+:root[data-theme="fantasy"] .env-meta { color: #6e5640; }
+:root[data-theme="fantasy"] .stamp { background: #efe2c0; }
+:root[data-theme="fantasy"] .stamp-inner { filter: sepia(.6) saturate(.7) brightness(.8) contrast(1.1); }
+:root[data-theme="fantasy"] .postmark { border-color: rgba(124,15,16,.55); color: rgba(124,15,16,.65); }
+
+/* unopened letters still carry their war seal */
+:root[data-theme="fantasy"] .wax-dot {
+  left: -12px; width: 32px; height: 32px; margin-top: -16px; border-radius: 0;
+  background: var(--seal) center / contain no-repeat; box-shadow: none;
+  filter: drop-shadow(0 2px 1.5px rgba(0,0,0,.6));
+  transform: rotate(-14deg);
+}
+:root[data-theme="fantasy"] .envelope:nth-child(2n) .wax-dot { transform: rotate(11deg); }
+:root[data-theme="fantasy"] .envelope:nth-child(3n) .wax-dot { transform: rotate(-33deg); }
+:root[data-theme="fantasy"] .wax-dot::after { display: none; }
+
+/* ---------------------------------------------------------------- the letter: a dispatch */
+
+:root[data-theme="fantasy"] .sheet {
+  background: var(--grain), var(--fibers), var(--parchment);
+  box-shadow: inset 0 0 0 1px rgba(60,28,8,.5), inset 0 0 50px rgba(80,38,10,.4), inset 0 0 6px rgba(30,12,2,.6),
+    0 1px 2px rgba(0,0,0,.5), 0 24px 44px -22px rgba(0,0,0,.95);
+}
+:root[data-theme="fantasy"] .sheet::before { background: linear-gradient(135deg, transparent 50%, rgba(70,32,8,.25) 50%, rgba(240,226,190,.6) 62%, #b8996a 100%); }
+:root[data-theme="fantasy"] .sheet::after {
+  content: ""; position: absolute; left: 50%; bottom: -24px; width: 58px; height: 58px; margin-left: -29px;
+  background: var(--seal) center / contain no-repeat;
+  filter: drop-shadow(0 3px 2px rgba(0,0,0,.6));
+  transform: rotate(-8deg);
+}
+:root[data-theme="fantasy"] .sheet.earlier::after { display: none; }
+:root[data-theme="fantasy"] .letter-view { padding-bottom: 30px; }
+:root[data-theme="fantasy"] .sheet-subject { color: #1c120c; font-variant: small-caps; letter-spacing: .02em; }
+:root[data-theme="fantasy"] .sheet-head { color: var(--ink-soft); border-bottom-color: rgba(70,32,8,.35); }
+:root[data-theme="fantasy"] .sheet-postmark { border-color: rgba(124,15,16,.55); color: rgba(124,15,16,.75); }
+:root[data-theme="fantasy"] .letter-text { color: #1c120c; }
+/* the first letter painted in red, like an old chronicle */
+:root[data-theme="fantasy"] .sheet:not(.earlier) .letter-text::first-letter {
+  float: left; margin: 4px 8px 0 0; padding: 3px 8px 1px;
+  font: 600 46px/1 var(--serif-display); color: #efe2c0;
+  background: linear-gradient(180deg, #8e1418, #5a0b0e); border: 2px solid #1c120c;
+  box-shadow: inset 0 0 0 2px #b8913f;
+}
+:root[data-theme="fantasy"] .ink-stamp { color: #3a2418; }
+:root[data-theme="fantasy"] .ink-stamp:hover { background: rgba(240,226,190,.45); }
+:root[data-theme="fantasy"] .ink-stamp.red { color: var(--wax); }
+:root[data-theme="fantasy"] .tag { background: var(--grain), linear-gradient(180deg, #8a6a42, #6e5232); }
+:root[data-theme="fantasy"] .tag::before { background: #e6d3a8; }
+:root[data-theme="fantasy"] .tag b { color: #f3e7c8; }
+:root[data-theme="fantasy"] .tag span { color: #e0cda4; }
+:root[data-theme="fantasy"] .images-note { border-color: rgba(70,32,8,.45); }
+:root[data-theme="fantasy"] .earlier-head { color: var(--ink-soft); }
+
+/* ---------------------------------------------------------------- writing */
+
+:root[data-theme="fantasy"] .compose-backdrop { background: rgba(0,0,0,.55); }
+:root[data-theme="fantasy"] .stationery {
+  background:
+    linear-gradient(90deg, transparent 46px, rgba(124,15,16,.45) 46px, rgba(124,15,16,.45) 47.5px, transparent 47.5px),
+    var(--grain), var(--fibers), var(--parchment);
+  box-shadow: inset 0 0 50px rgba(80,38,10,.35), inset 0 0 0 1px rgba(60,28,8,.5), 0 30px 60px -20px rgba(0,0,0,.95);
+}
+:root[data-theme="fantasy"] textarea.lined {
+  color: #1c120c;
+  background: repeating-linear-gradient(180deg, transparent 0 31px, rgba(70,32,8,.22) 31px 32px);
+}
+:root[data-theme="fantasy"] textarea.lined::placeholder { color: rgba(28,18,12,.35); }
+:root[data-theme="fantasy"] .enclosure { background: rgba(138,106,66,.35); }
+:root[data-theme="fantasy"] .seal-btn {
+  background: linear-gradient(180deg, #3d3834, #1f1b18); color: #f0dcb0;
+  box-shadow: 0 0 0 1px #0b0908, inset 0 1px 0 rgba(255,255,255,.12), 0 4px 10px -4px rgba(0,0,0,.8);
+}
+:root[data-theme="fantasy"] .seal {
+  width: 32px; height: 32px; margin: -3px 0 -3px -4px; border-radius: 0;
+  background: var(--seal) center / contain no-repeat; box-shadow: none;
+  filter: drop-shadow(0 1px 1px rgba(0,0,0,.6));
+}
+:root[data-theme="fantasy"] .seal::after { display: none; }
+
+/* ---------------------------------------------------------------- welcome, settings, toasts, menus */
+
+:root[data-theme="fantasy"] .paper,
+:root[data-theme="fantasy"] .settings-card,
+:root[data-theme="fantasy"] .toast,
+:root[data-theme="fantasy"] .account-menu {
+  background: var(--grain), var(--fibers), var(--parchment);
+  box-shadow: inset 0 0 0 1px rgba(60,28,8,.5), inset 0 0 40px rgba(80,38,10,.35), 0 1px 2px rgba(0,0,0,.5), 0 18px 34px -20px rgba(0,0,0,.95);
+}
+:root[data-theme="fantasy"] .account-menu { border-color: #0b0908; color: var(--ink); }
+:root[data-theme="fantasy"] .welcome-card::before {
+  top: -26px; width: 62px; height: 62px; margin-left: -31px;
+  background: var(--seal) center / contain no-repeat; opacity: 1; transform: rotate(-10deg);
+  filter: drop-shadow(0 3px 2px rgba(0,0,0,.6));
+}
+:root[data-theme="fantasy"] .welcome h1 { color: #1c120c; font-variant: small-caps; }
+:root[data-theme="fantasy"] .field input { border-bottom-color: rgba(70,32,8,.5); }
+:root[data-theme="fantasy"] .settings-card h3 { color: #1c120c; display: flex; align-items: center; gap: 10px; font-variant: small-caps; letter-spacing: .03em; }
+:root[data-theme="fantasy"] .settings-card h3::before {
+  content: ""; width: 26px; height: 26px; flex: none;
+  background: var(--seal) center / contain no-repeat; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5));
+}
+:root[data-theme="fantasy"] .settings-card select { border-bottom-color: rgba(70,32,8,.5); }
+:root[data-theme="fantasy"] .check input { background: #f3e7c8; border-color: rgba(28,18,12,.6); }
+:root[data-theme="fantasy"] .storage-bar { background: rgba(28,18,12,.18); }
+:root[data-theme="fantasy"] .storage-bar span { background: linear-gradient(90deg, #4a070a, var(--wax), #b02a22); }
+:root[data-theme="fantasy"] .link-btn { color: #6a1013; text-decoration-color: rgba(106,16,19,.4); }
+:root[data-theme="fantasy"] .choice { background: rgba(243,231,200,.4); border-color: rgba(60,28,8,.35); }
+:root[data-theme="fantasy"] .choice.on { border-color: var(--wax); background: rgba(243,231,200,.85); }
+:root[data-theme="fantasy"] .toast { color: #1c120c; }
+:root[data-theme="fantasy"] .toast.error { color: var(--wax); }
+:root[data-theme="fantasy"] .lock-seal { background: var(--seal) center / contain no-repeat; box-shadow: none; filter: drop-shadow(0 3px 3px rgba(0,0,0,.6)); width: 108px; height: 108px; }
+:root[data-theme="fantasy"] .lock-seal::after { content: none; }
+:root[data-theme="fantasy"] .acct-seal { background: var(--seal) center / 118% no-repeat; color: #f3e0d0; text-shadow: 0 1px 2px #000; box-shadow: none; }
+:root[data-theme="fantasy"] .acct.add .acct-seal { background: none; text-shadow: none; }
+:root[data-theme="fantasy"] .env-meta .kept.away, :root[data-theme="fantasy"] .kept-note { color: #4a3424; border-color: rgba(70,32,8,.6); }
+
+/* ---------------------------------------------------------------- the empty desk: a war crest */
+
+:root[data-theme="fantasy"] .coffee { display: none; }
+:root[data-theme="fantasy"] .crest-still { display: block; }
+.crest-still { display: none; width: 290px; height: 290px; margin: 0 auto 6px; overflow: visible; }
+.crest-still .ember { animation: rise 5s linear infinite; }
+.crest-still .ember:nth-of-type(2) { animation-delay: -1.3s; animation-duration: 6s; }
+.crest-still .ember:nth-of-type(3) { animation-delay: -2.6s; animation-duration: 4.4s; }
+.crest-still .ember:nth-of-type(4) { animation-delay: -3.7s; animation-duration: 5.6s; }
+@keyframes rise {
+  0% { transform: translate(0, 0); opacity: 0; }
+  15% { opacity: 1; }
+  100% { transform: translate(-14px, -150px); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .crest-still .ember { animation: none; opacity: 0; } }
+
+/* ---------------------------------------------------------------- sending */
+
+:root[data-theme="fantasy"] .send-env .back { background: var(--grain), linear-gradient(180deg, #a68356, #8a6840); }
+:root[data-theme="fantasy"] .send-env .front { background: var(--grain), var(--fibers), linear-gradient(170deg, #e2cb98, #c8a670); box-shadow: inset 0 0 0 1px rgba(60,28,8,.55), inset 0 0 16px rgba(70,32,8,.35); }
+:root[data-theme="fantasy"] .send-env .flap { background: var(--grain), linear-gradient(180deg, #d6bc86, #b8975e); }
+:root[data-theme="fantasy"] .send-env .sheet-mini { background: repeating-linear-gradient(180deg, transparent 0 13px, rgba(70,32,8,.22) 13px 14px), var(--grain), var(--parchment); color: #1c120c; }
+:root[data-theme="fantasy"] .send-env .stamp-seal { width: 62px; height: 62px; margin: -31px 0 0 -31px; border-radius: 0; background: var(--seal) center / contain no-repeat; box-shadow: none; filter: drop-shadow(0 3px 2px rgba(0,0,0,.6)); }
+:root[data-theme="fantasy"] .send-env .stamp-seal::after { display: none; }
+:root[data-theme="fantasy"] .send-env .to-line { color: #1c120c; }

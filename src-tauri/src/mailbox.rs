@@ -329,6 +329,7 @@ impl Worker {
                 let Some(path) = paths.get(*folder) else { continue };
                 self.sync_folder(&mut s, folder, path).await?;
                 self.flush_ops(&mut s, &paths).await?;
+                self.store.persist_soon();
                 if self.stopped() {
                     return Ok(());
                 }
@@ -356,6 +357,9 @@ impl Worker {
             let (kept, total) = self.store.body_progress(cut);
             if self.wanted.lock().unwrap().is_empty() {
                 self.report("done", kept, total, true);
+            }
+            if let Err(e) = self.store.persist() {
+                crate::diag!("could not save the sealed index: {e:#}");
             }
             let wait = FULL_SYNC_EVERY.saturating_sub(last_full.elapsed());
             let mut stop = self.stop.clone();
@@ -542,6 +546,7 @@ impl Worker {
             self.failed.lock().unwrap().extend(batch.iter().map(|w| w.msgid).filter(|m| !got.contains(m)));
             let (kept, total) = self.store.body_progress(cut);
             self.report("copying", kept, total, false);
+            self.store.persist_soon();
         }
         if fetched > 0 {
             crate::diag!("copy: kept {fetched} whole letters in {}s", started.elapsed().as_secs());

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffaf0"/><stop offset="1" stop-color="#f0e2c6"/></linearGradient>
+    <linearGradient id="flap" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6ead2"/><stop offset="1" stop-color="#e8d5b2"/></linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a86a40"/><stop offset="1" stop-color="#7a4a2c"/></linearGradient>
+    <radialGradient id="seal" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#d4503f"/><stop offset="1" stop-color="#8e2a1f"/></radialGradient>
+    <pattern id="air" width="96" height="96" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="96" height="96" fill="#fffaf0"/><rect width="28" height="96" fill="#c4473a"/><rect x="48" width="28" height="96" fill="#3d5f8f"/>
+    </pattern>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="22" stdDeviation="22" flood-color="#3a2414" flood-opacity=".35"/></filter>
+  </defs>
+  <g transform="translate(512 600) rotate(-7)" filter="url(#shadow)">
+    <!-- envelope with an airmail border -->
+    <rect x="-430" y="-280" width="860" height="560" rx="44" fill="url(#air)"/>
+    <rect x="-394" y="-244" width="788" height="488" rx="22" fill="url(#paper)"/>
+    <path d="M-394 -232 L0 40 L394 -232" fill="none" stroke="#c7a982" stroke-width="18" stroke-linejoin="round"/>
+    <path d="M-394 244 L-90 20 M394 244 L90 20" fill="none" stroke="#dcc6a4" stroke-width="12" stroke-linecap="round"/>
+    <rect x="-430" y="-280" width="860" height="560" rx="44" fill="none" stroke="#5c3d26" stroke-width="20"/>
+    <!-- seal -->
+    <circle cx="0" cy="44" r="96" fill="url(#seal)" stroke="#6e1f16" stroke-width="12"/>
+    <path d="M-40 60 C-30 10 30 0 46 30 C30 40 16 50 -2 70 Z" fill="#f2c9a8" opacity=".85"/>
+  </g>
+  <!-- robin perched on the envelope's top edge -->
+  <g transform="translate(470 82) scale(.74)">
+    <path d="M70 330 L-40 380 L0 290 Z" fill="#5e3720" stroke="#3d2414" stroke-width="16" stroke-linejoin="round"/>
+    <ellipse cx="220" cy="300" rx="190" ry="150" fill="url(#body)" stroke="#3d2414" stroke-width="18"/>
+    <path d="M200 300 C260 430 400 420 420 300 C400 360 280 380 200 300 Z" fill="#d9662f"/>
+    <circle cx="360" cy="170" r="118" fill="url(#body)" stroke="#3d2414" stroke-width="18"/>
+    <path d="M300 230 C360 300 450 280 470 200 C460 250 360 280 300 230 Z" fill="#d9662f"/>
+    <path d="M140 250 C190 190 300 220 300 320 C250 350 170 340 140 250 Z" fill="#5e3720" stroke="#3d2414" stroke-width="14"/>
+    <path d="M468 150 L560 180 L468 210 Z" fill="#e8a63a" stroke="#8a5a14" stroke-width="12" stroke-linejoin="round"/>
+    <circle cx="400" cy="140" r="24" fill="#1d120a"/><circle cx="408" cy="132" r="8" fill="#fff"/>
+    <path d="M200 440 L190 500 M250 440 L250 500" stroke="#5e3720" stroke-width="16" stroke-linecap="round"/>
+  </g>
+</svg>

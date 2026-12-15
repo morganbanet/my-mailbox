@@ -1,20 +1,28 @@
 // The courier bird: swoops across the desktop, lands on the taskbar with your letter,
 // waits to be clicked, then flies off. Drawn as SVG, animated with requestAnimationFrame.
-import { birdSVG } from './bird-art.js';
+import { courierSVG } from './bird-art.js';
 
 const T = window.__TAURI__;
 const invoke = (cmd, args) => (T ? T.core.invoke(cmd, args).catch(() => {}) : Promise.resolve());
 
-const SCALE = 0.86;          // overall bird size
+let SCALE = 0.86;            // overall courier size (the eagle and dragon are bigger)
 const ANCHOR = { x: 100, y: 112 }; // body centre inside the SVG box
 const FEET = 57;             // body centre to toes
 const DEG = Math.PI / 180;
 
 const $ = (id) => document.getElementById(id);
 const wrap = $('bird');
-wrap.innerHTML = birdSVG({ withLetter: true, uid: 'courier' });
 const part = (cls) => wrap.querySelector(`.${cls}`);
-const P = {
+let P = {};
+let courier = null;
+// Draws the chosen courier (robin, eagle or dragon); all share the same rig of named parts.
+function mount(kind) {
+  kind = ['eagle', 'dragon'].includes(kind) ? kind : 'robin';
+  if (kind === courier) return;
+  courier = kind;
+  SCALE = { robin: 0.86, eagle: 1.05, dragon: 1.12 }[kind];
+  wrap.innerHTML = courierSVG(kind, { withLetter: true, uid: 'courier' });
+  P = {
   wingOpen: part('wing-open'),
   wingOpenFlap: part('wing-open-flap'),
   wingFold: part('wing-fold'),
@@ -26,7 +34,11 @@ const P = {
   tail: part('tail-flick'),
   letter: part('letter'),
   letterSwing: part('letter-swing'),
-};
+  };
+}
+mount('robin');
+// Where the bird comes from and where it waits: 'left' or 'right' of the screen.
+let side = { from: 'left', perch: 'right' };
 const note = $('note');
 const badge = $('badge');
 const shadow = $('shadow');
@@ -107,27 +119,50 @@ function sample(pathObj, s) {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, dx: b.x - a.x, dy: b.y - a.y };
 }
 
+const perchRight = () => side.perch !== 'left';
+
 function perchPoint() {
   const W = innerWidth, H = innerHeight;
-  return { x: W - 150, y: H - FEET * SCALE - 1 };
+  return { x: perchRight() ? W - 150 : 150, y: H - FEET * SCALE - 1 };
+}
+
+/** Mirrors a path drawn as if flying in from the left, when the bird comes from the right. */
+function mirrored(segments, flip) {
+  const W = innerWidth;
+  return flip ? segments.map((seg) => seg.map(([x, y]) => [W - x, y])) : segments;
 }
 
 function arrivalPath() {
   const W = innerWidth, H = innerHeight;
+  const fromRight = side.from === 'right';
   const p = perchPoint();
-  // A long dive from the upper left, a swoop back up, then a drop onto the perch.
-  return buildPath([
-    [[-160, H * 0.16], [W * 0.16, H * 0.0], [W * 0.26, H * 0.82], [W * 0.48, H * 0.76]],
-    [[W * 0.48, H * 0.76], [W * 0.62, H * 0.72], [W * 0.66, H * 0.36], [W * 0.78, H * 0.40]],
-    [[W * 0.78, H * 0.40], [W * 0.88, H * 0.44], [p.x - 70, p.y - 110], [p.x, p.y]],
-  ]);
+  // Work in a frame where the bird always enters from the left.
+  const px = fromRight ? W - p.x : p.x;
+  const far = px > W / 2;
+  const segments = far
+    // A long dive from the upper left, a swoop back up, then a drop onto the far perch.
+    ? [
+      [[-160, H * 0.16], [W * 0.16, H * 0.0], [W * 0.26, H * 0.82], [W * 0.48, H * 0.76]],
+      [[W * 0.48, H * 0.76], [W * 0.62, H * 0.72], [W * 0.66, H * 0.36], [W * 0.78, H * 0.40]],
+      [[W * 0.78, H * 0.40], [W * 0.88, H * 0.44], [px - 70, p.y - 110], [px, p.y]],
+    ]
+    // Same side: dive across, loop back over the desktop, and land near where it came in.
+    : [
+      [[-160, H * 0.16], [W * 0.18, H * 0.0], [W * 0.3, H * 0.8], [W * 0.52, H * 0.72]],
+      [[W * 0.52, H * 0.72], [W * 0.7, H * 0.66], [W * 0.72, H * 0.28], [W * 0.56, H * 0.3]],
+      [[W * 0.56, H * 0.3], [W * 0.36, H * 0.32], [px + 70, p.y - 110], [px, p.y]],
+    ];
+  return buildPath(mirrored(segments, fromRight));
 }
 
 function departurePath() {
   const W = innerWidth;
   const p = { x: bird.x, y: bird.y };
+  // Leaves off the nearest edge: up and away to the side it waited on.
+  const d = perchRight() ? 1 : -1;
+  const edge = d > 0 ? W + 220 : -220;
   return buildPath([
-    [[p.x, p.y], [p.x + 30, p.y - 90], [p.x + 120, p.y - 260], [W + 220, p.y - 470]],
+    [[p.x, p.y], [p.x + 30 * d, p.y - 90], [p.x + 120 * d, p.y - 260], [edge, p.y - 470]],
   ]);
 }
 
@@ -137,6 +172,8 @@ function departurePath() {
 
 let audio = null;
 function chirp() {
+  if (courier === 'eagle') return screech();
+  if (courier === 'dragon') return roar();
   try {
     audio = audio || new AudioContext();
     if (audio.state === 'suspended') audio.resume();
@@ -159,6 +196,76 @@ function chirp() {
   } catch {}
 }
 
+// The eagle's call: a thin, falling kee-kee-kee.
+function screech() {
+  try {
+    audio = audio || new AudioContext();
+    if (audio.state === 'suspended') audio.resume();
+    const now = audio.currentTime + 0.02;
+    for (const [t, len] of [[0, 0.16], [0.2, 0.14], [0.37, 0.42]]) {
+      const o = audio.createOscillator();
+      const vib = audio.createOscillator();
+      const vibGain = audio.createGain();
+      const g = audio.createGain();
+      const f = audio.createBiquadFilter();
+      o.type = 'sawtooth';
+      f.type = 'bandpass'; f.frequency.value = 2600; f.Q.value = 3;
+      vib.frequency.value = 38; vibGain.gain.value = 90;
+      vib.connect(vibGain).connect(o.frequency);
+      o.frequency.setValueAtTime(2900, now + t);
+      o.frequency.exponentialRampToValueAtTime(2100, now + t + len);
+      g.gain.setValueAtTime(0.0001, now + t);
+      g.gain.exponentialRampToValueAtTime(0.05, now + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + t + len);
+      o.connect(f).connect(g).connect(audio.destination);
+      o.start(now + t); vib.start(now + t);
+      o.stop(now + t + len + 0.02); vib.stop(now + t + len + 0.02);
+    }
+  } catch {}
+}
+
+// The dragon's call: a low, rumbling growl that swells and dies away, with a hiss of breath.
+function roar() {
+  try {
+    audio = audio || new AudioContext();
+    if (audio.state === 'suspended') audio.resume();
+    const now = audio.currentTime + 0.02;
+    const len = 1.1;
+    const out = audio.createGain();
+    out.gain.setValueAtTime(0.0001, now);
+    out.gain.exponentialRampToValueAtTime(0.09, now + 0.18);
+    out.gain.exponentialRampToValueAtTime(0.05, now + 0.6);
+    out.gain.exponentialRampToValueAtTime(0.0001, now + len);
+    const lp = audio.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.setValueAtTime(500, now); lp.frequency.exponentialRampToValueAtTime(220, now + len); lp.Q.value = 4;
+    lp.connect(out).connect(audio.destination);
+    // two detuned saws, roughened by a fast wobble, falling in pitch
+    const rough = audio.createOscillator(); const roughGain = audio.createGain();
+    rough.frequency.value = 31; roughGain.gain.value = 18; rough.connect(roughGain);
+    for (const f0 of [92, 97]) {
+      const o = audio.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f0, now);
+      o.frequency.exponentialRampToValueAtTime(f0 * 0.62, now + len);
+      roughGain.connect(o.frequency);
+      o.connect(lp); o.start(now); o.stop(now + len + 0.05);
+    }
+    rough.start(now); rough.stop(now + len + 0.05);
+    // breath: filtered noise
+    const n = audio.createBuffer(1, Math.floor(audio.sampleRate * len), audio.sampleRate);
+    const d = n.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const src = audio.createBufferSource(); src.buffer = n;
+    const bp = audio.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.7;
+    const ng = audio.createGain();
+    ng.gain.setValueAtTime(0.0001, now);
+    ng.gain.exponentialRampToValueAtTime(0.035, now + 0.25);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + len);
+    src.connect(bp).connect(ng).connect(audio.destination);
+    src.start(now); src.stop(now + len);
+  } catch {}
+}
+
 // ------------------------------------------------------------------------------------------
 // behaviours
 // ------------------------------------------------------------------------------------------
@@ -169,6 +276,8 @@ function deliver(p) {
     return;
   }
   payload = p;
+  if (p.theme) document.documentElement.dataset.theme = p.theme;
+  if (p.rounded !== undefined) document.documentElement.dataset.rounded = p.rounded ? 'on' : 'off';
   if (bird.mode === 'perched') {
     // Another letter while waiting: a happy hop, and an updated note.
     hop(9);
@@ -178,11 +287,14 @@ function deliver(p) {
   }
   if (bird.mode === 'arriving') return; // the note will show this payload on landing
 
-  // Take off from beyond the left edge of the screen.
+  // Take off from beyond the chosen edge of the screen.
+  mount(p.courier);
+  side = { from: p.flyFrom === 'right' ? 'right' : 'left', perch: p.perch === 'left' ? 'left' : 'right' };
+  note.classList.toggle('right-side', !perchRight());
   path = arrivalPath();
   travelled = 0;
   Object.assign(bird, {
-    mode: 'arriving', facing: 1, flipT: 1, flipFrom: 1, flap: 1, legOut: 0, carrying: true,
+    mode: 'arriving', facing: side.from === 'right' ? -1 : 1, flipT: 1, flipFrom: side.from === 'right' ? -1 : 1, flap: 1, legOut: 0, carrying: true,
     angle: 10, swing: 0, swingV: 0, hop: 0, hopV: 0, squash: 0, vx: 0, vy: 0, hover: false,
   });
   const start = sample(path, 0);
@@ -201,7 +313,7 @@ function land() {
   bird.flap = 0;
   if (payload?.chirp) chirp();
   // Turn to face the desktop after settling.
-  setTimeout(() => bird.mode === 'perched' && turn(-1), 380);
+  setTimeout(() => bird.mode === 'perched' && turn(perchRight() ? -1 : 1), 380);
   setTimeout(() => {
     if (bird.mode !== 'perched') return;
     wrap.classList.add('clickable');
@@ -216,6 +328,15 @@ function turn(dir) {
   bird.facing = dir;
   bird.flipT = 0;
   hop(5);
+}
+
+/** In the air, the bird faces the way it is flying (it turns when a loop doubles back). */
+function faceFlight(dx) {
+  const dir = dx > 0.4 ? 1 : dx < -0.4 ? -1 : 0;
+  if (!dir || dir === bird.facing || bird.flipT < 1) return;
+  bird.flipFrom = bird.facing;
+  bird.facing = dir;
+  bird.flipT = 0;
 }
 
 function hop(strength) {
@@ -253,8 +374,9 @@ function leave({ dropLetter }) {
       }
     };
   };
-  if (bird.facing !== 1) {
-    turn(1);
+  const away = perchRight() ? 1 : -1;
+  if (bird.facing !== away) {
+    turn(away);
     setTimeout(go, 260);
   } else {
     go();
@@ -294,8 +416,13 @@ function showNote(expanded) {
   $('note-title').textContent = payload.whileAway
     ? (n === 1 ? 'While you were away…' : `${n} letters came while you were away`)
     : (n === 1 ? 'A letter for you!' : `${n} letters for you!`);
-  $('note-from').textContent = n === 1 ? `From ${payload.from}` : `Latest from ${payload.from}`;
-  $('note-subject').textContent = payload.subject ? `“${payload.subject}”` : '';
+  // With several post boxes, say which one it came to.
+  if (payload.account) $('note-title').textContent = `${n === 1 ? 'A letter' : `${n} letters`} for ${payload.account}`;
+  // While the mailbox is sealed the bird doesn't say who wrote or what about.
+  $('note-from').textContent = payload.locked || !payload.from
+    ? (payload.locked ? 'Your mailbox is sealed' : '')
+    : n === 1 ? `From ${payload.from}` : `Latest from ${payload.from}`;
+  $('note-subject').textContent = payload.subject && !payload.locked ? `“${payload.subject}”` : '';
   $('badge-count').textContent = n > 9 ? '9+' : String(n);
   if (expanded) {
     note.classList.remove('out');
@@ -329,9 +456,9 @@ function placeNote() {
   const p = perchPoint();
   const w = note.offsetWidth || 270;
   const h = note.offsetHeight || 120;
-  note.style.left = `${Math.round(p.x - w - 112)}px`;
+  note.style.left = `${Math.round(perchRight() ? p.x - w - 112 : p.x + 112)}px`;
   note.style.top = `${Math.round(p.y - h - 46)}px`;
-  badge.style.left = `${Math.round(p.x - 24)}px`;
+  badge.style.left = `${Math.round(perchRight() ? p.x - 24 : p.x - 6)}px`;
   badge.style.top = `${Math.round(p.y - 104)}px`;
 }
 
@@ -412,6 +539,7 @@ function step(dt, t) {
     bird.vy = (p.y - bird.y) / dt;
     bird.x = p.x;
     bird.y = p.y;
+    faceFlight(p.dx);
 
     // pitch follows the path, then flares nose-up to land
     let target = clamp(Math.atan2(p.dy, Math.abs(p.dx) || 0.001) / DEG, -42, 48);

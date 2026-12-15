@@ -1,17 +1,20 @@
 //! The copy of the mailbox kept on this computer, like Thunderbird's: every letter's summary
-//! in SQLite, and whole letters as plain .eml files. Gmail stores one copy of a letter however
+//! in SQLite, and whole letters as .eml files. With the lock on (see vault.rs) both are sealed:
+//! the index lives in memory and is written out encrypted, and every letter file is encrypted. Gmail stores one copy of a letter however
 //! many labels it has, and so do we: everything is keyed by Gmail's message id (X-GM-MSGID),
 //! and a "placement" says which folder holds it under which IMAP uid.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::model::{Addr, Summary};
+use crate::vault::{self, Key};
 
 const SCHEMA: &str = "
 PRAGMA journal_mode = WAL;
@@ -128,6 +131,38 @@ pub struct Stats {
 pub struct LocalStore {
     dir: PathBuf,
     db: Mutex<Connection>,
+    /// Set when the copy is sealed with a password.
+    key: Option<Key>,
+    /// `total_changes()` when the sealed index was last written out.
+    saved: AtomicU64,
+    last_save: Mutex<std::time::Instant>,
+}
+
+const SEALED_DB: &str = "mail.db.enc";
+
+/// An in-memory database can't be in WAL mode; this marks an image as a plain rollback-journal one.
+fn unwal(mut bytes: Vec<u8>) -> Vec<u8> {
+    if bytes.len() > 19 && bytes.starts_with(b"SQLite format 3\0") {
+        bytes[18] = 1;
+        bytes[19] = 1;
+    }
+    bytes
+}
+
+fn load_image(db: &mut Connection, bytes: &[u8]) -> Result<()> {
+    db.deserialize_read_exact(rusqlite::MAIN_DB, bytes, bytes.len(), false)?;
+    Ok(())
+}
+
+fn remove_plain_db(dir: &Path) {
+    for name in ["mail.db", "mail.db-wal", "mail.db-shm"] {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+}
+
+/// True when this folder holds a copy of a mailbox (sealed or not).
+pub fn has_copy(dir: &Path) -> bool {
+    dir.join("mail.db").exists() || dir.join(SEALED_DB).exists()
 }
 
 fn id(msgid: u64) -> i64 {
@@ -135,11 +170,142 @@ fn id(msgid: u64) -> i64 {
 }
 
 impl LocalStore {
-    pub fn open(dir: PathBuf) -> Result<Self> {
+    pub fn open(dir: PathBuf, key: Option<Key>) -> Result<Self> {
         std::fs::create_dir_all(dir.join("letters")).context("creating the mail folder")?;
-        let db = Connection::open(dir.join("mail.db")).context("opening the mail database")?;
+        let sealed_path = dir.join(SEALED_DB);
+        let mut saved = 0;
+        let db = match &key {
+            None => {
+                if sealed_path.exists() {
+                    anyhow::bail!("This copy of your mail is locked with a password.");
+                }
+                Connection::open(dir.join("mail.db")).context("opening the mail database")?
+            }
+            Some(key) => {
+                let mut db = Connection::open_in_memory()?;
+                if sealed_path.exists() {
+                    let image = key.open(&std::fs::read(&sealed_path)?).context("unsealing the letter index")?;
+                    load_image(&mut db, &unwal(image))?;
+                } else if dir.join("mail.db").exists() {
+                    // Turning the lock on for an existing copy: take in the plain index; it is
+                    // sealed (and the plain one removed) on the first save.
+                    let mut plain = Connection::open(dir.join("mail.db"))?;
+                    let image = plain.serialize(rusqlite::MAIN_DB)?.to_vec();
+                    drop(plain);
+                    load_image(&mut db, &unwal(image))?;
+                    saved = u64::MAX;
+                }
+                db
+            }
+        };
         db.execute_batch(SCHEMA)?;
-        Ok(Self { dir, db: Mutex::new(db) })
+        let store = Self { dir, db: Mutex::new(db), key, saved: AtomicU64::new(saved), last_save: Mutex::new(std::time::Instant::now()) };
+        if saved == u64::MAX {
+            store.persist()?;
+        }
+        Ok(store)
+    }
+
+    pub fn is_sealed(&self) -> bool {
+        self.key.is_some()
+    }
+
+    /// Writes the sealed index out if anything changed since last time (no-op when unlocked).
+    pub fn persist(&self) -> Result<()> {
+        let Some(key) = &self.key else { return Ok(()) };
+        let mut db = self.db.lock().unwrap();
+        let changes = db.total_changes();
+        if self.saved.load(Ordering::Relaxed) == changes {
+            return Ok(());
+        }
+        let image = db.serialize(rusqlite::MAIN_DB)?.to_vec();
+        drop(db);
+        let sealed = key.seal(&image)?;
+        let path = self.dir.join(SEALED_DB);
+        let tmp = path.with_extension("enc.part");
+        std::fs::write(&tmp, sealed)?;
+        std::fs::rename(&tmp, &path)?;
+        remove_plain_db(&self.dir);
+        self.saved.store(changes, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Like `persist`, but at most every few seconds (for use while copying lots of letters).
+    pub fn persist_soon(&self) {
+        if self.key.is_none() {
+            return;
+        }
+        {
+            let mut last = self.last_save.lock().unwrap();
+            if last.elapsed() < std::time::Duration::from_secs(8) {
+                return;
+            }
+            *last = std::time::Instant::now();
+        }
+        if let Err(e) = self.persist() {
+            crate::diag!("could not save the sealed index: {e:#}");
+        }
+    }
+
+    /// Re-writes a whole copy for a new lock state: sealed with `new`, or plain when `None`.
+    /// The copy must not be open elsewhere.
+    pub fn rekey(dir: &Path, old: Option<&Key>, new: Option<&Key>) -> Result<()> {
+        if !has_copy(dir) {
+            return Ok(());
+        }
+        let image = {
+            let store = Self::open(dir.to_path_buf(), old.cloned())?;
+            let mut db = store.db.lock().unwrap();
+            if store.key.is_none() {
+                db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+            }
+            let image = unwal(db.serialize(rusqlite::MAIN_DB)?.to_vec());
+            drop(db);
+            store.saved.store(store.db.lock().unwrap().total_changes(), Ordering::Relaxed);
+            image
+        };
+        // Every letter file first, so a copy interrupted halfway still opens with `new`
+        // (letters are read whichever way they're stored).
+        let letters = dir.join("letters");
+        if let Ok(subdirs) = std::fs::read_dir(&letters) {
+            for sub in subdirs.flatten() {
+                let Ok(files) = std::fs::read_dir(sub.path()) else { continue };
+                for f in files.flatten() {
+                    let path = f.path();
+                    if path.extension().and_then(|e| e.to_str()) != Some("eml") {
+                        let _ = std::fs::remove_file(&path); // a leftover partial write
+                        continue;
+                    }
+                    let bytes = std::fs::read(&path)?;
+                    let plain = if vault::is_sealed(&bytes) {
+                        old.context("a sealed letter but no key")?.open(&bytes)?
+                    } else {
+                        bytes
+                    };
+                    let out = match new {
+                        Some(k) => k.seal(&plain)?,
+                        None => plain,
+                    };
+                    let tmp = path.with_extension("part");
+                    std::fs::write(&tmp, out)?;
+                    std::fs::rename(&tmp, &path)?;
+                }
+            }
+        }
+        match new {
+            Some(k) => {
+                let path = dir.join(SEALED_DB);
+                std::fs::write(path.with_extension("enc.part"), k.seal(&image)?)?;
+                std::fs::rename(path.with_extension("enc.part"), &path)?;
+                remove_plain_db(dir);
+            }
+            None => {
+                remove_plain_db(dir);
+                std::fs::write(dir.join("mail.db"), &image)?;
+                let _ = std::fs::remove_file(dir.join(SEALED_DB));
+            }
+        }
+        Ok(())
     }
 
     pub fn dir(&self) -> &Path {
@@ -315,6 +481,7 @@ impl LocalStore {
             seen: r.get("seen")?,
             flagged: r.get("flagged")?,
             has_attachments: r.get("has_attach")?,
+            kept: r.get("body")?,
         })
     }
 
@@ -427,7 +594,12 @@ impl LocalStore {
     // --- whole letters -------------------------------------------------------------------------
 
     pub fn read_body(&self, msgid: u64) -> Option<Vec<u8>> {
-        std::fs::read(self.body_file(msgid)).ok()
+        let bytes = std::fs::read(self.body_file(msgid)).ok()?;
+        if vault::is_sealed(&bytes) {
+            self.key.as_ref()?.open(&bytes).ok()
+        } else {
+            Some(bytes)
+        }
     }
 
     pub fn write_body(&self, msgid: u64, bytes: &[u8]) -> Result<()> {
@@ -437,7 +609,10 @@ impl LocalStore {
         }
         // Write then rename, so a half-written file is never taken for a whole letter.
         let tmp = path.with_extension("part");
-        std::fs::write(&tmp, bytes)?;
+        match &self.key {
+            Some(key) => std::fs::write(&tmp, key.seal(bytes)?)?,
+            None => std::fs::write(&tmp, bytes)?,
+        }
         std::fs::rename(&tmp, &path)?;
         let db = self.db.lock().unwrap();
         db.execute("UPDATE messages SET body = 1, size = ?2 WHERE msgid = ?1", params![id(msgid), bytes.len() as i64])?;
@@ -535,5 +710,13 @@ impl LocalStore {
     pub fn finish_op(&self, op_id: i64) {
         let db = self.db.lock().unwrap();
         let _ = db.execute("DELETE FROM ops WHERE id = ?1", [op_id]);
+    }
+}
+
+impl Drop for LocalStore {
+    fn drop(&mut self) {
+        if let Err(e) = self.persist() {
+            crate::diag!("could not save the sealed index: {e:#}");
+        }
     }
 }

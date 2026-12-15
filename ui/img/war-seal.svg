@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="w" cx="38%" cy="32%" r="75%">
+      <stop offset="0" stop-color="#c8312a"/>
+      <stop offset=".55" stop-color="#7c0f10"/>
+      <stop offset="1" stop-color="#3e0507"/>
+    </radialGradient>
+  </defs>
+  <!-- blood-red wax, poured thick and uneven -->
+  <path d="M61 5 C72 7 80 4 89 12 C99 19 109 24 112 38 C117 50 114 60 116 70 C115 84 106 92 98 102 C88 111 76 116 62 114 C50 117 38 113 28 106 C16 99 8 88 6 75 C2 62 7 52 5 41 C8 28 17 19 28 13 C38 6 50 3 61 5 Z" fill="url(#w)" stroke="#2a0204" stroke-width="3"/>
+  <!-- the pressed ring -->
+  <circle cx="60" cy="60" r="39" fill="none" stroke="#3a0406" stroke-width="5" opacity=".7"/>
+  <circle cx="59" cy="59" r="39" fill="none" stroke="#e0574a" stroke-width="1.5" opacity=".45"/>
+  <!-- crossed swords, pressed into the wax -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <g transform="rotate(42 60 60)">
+      <path d="M57 24 L63 24 L63 76 L60 84 L57 76 Z" fill="#4a0608" stroke="#2a0204" stroke-width="1.5"/>
+      <path d="M46 76 L74 76" stroke="#4a0608" stroke-width="5"/>
+      <path d="M60 78 L60 92" stroke="#4a0608" stroke-width="4"/>
+      <circle cx="60" cy="95" r="4" fill="#4a0608"/>
+      <path d="M58.5 26 L58.5 74" stroke="#e86a5c" stroke-width="1" opacity=".55"/>
+    </g>
+    <g transform="rotate(-42 60 60)">
+      <path d="M57 24 L63 24 L63 76 L60 84 L57 76 Z" fill="#4a0608" stroke="#2a0204" stroke-width="1.5"/>
+      <path d="M46 76 L74 76" stroke="#4a0608" stroke-width="5"/>
+      <path d="M60 78 L60 92" stroke="#4a0608" stroke-width="4"/>
+      <circle cx="60" cy="95" r="4" fill="#4a0608"/>
+      <path d="M58.5 26 L58.5 74" stroke="#e86a5c" stroke-width="1" opacity=".55"/>
+    </g>
+  </g>
+  <!-- a highlight on the wax -->
+  <path d="M26 34 C34 22 46 16 58 15" fill="none" stroke="#f08a78" stroke-width="3" stroke-linecap="round" opacity=".45"/>
+</svg>

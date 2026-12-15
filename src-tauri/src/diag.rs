@@ -1,5 +1,5 @@
 //! A small diagnostics log: timings and errors only, never mail content or addresses.
-//! Written to `%LOCALAPPDATA%\com.birdpost.mailbox\logs\bird-post.log` (kept under ~1 MB).
+//! Written to `%LOCALAPPDATA%\com.mymailbox.app\logs\my-mailbox.log` (kept under ~1 MB).
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -11,14 +11,14 @@ const MAX_BYTES: u64 = 1024 * 1024;
 
 pub fn init(dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("bird-post.log");
+    let path = dir.join("my-mailbox.log");
     // Keep one previous log around and start fresh when the current one gets big.
     if std::fs::metadata(&path).map(|m| m.len() > MAX_BYTES).unwrap_or(false) {
-        let _ = std::fs::rename(&path, dir.join("bird-post.old.log"));
+        let _ = std::fs::rename(&path, dir.join("my-mailbox.old.log"));
     }
     let file = OpenOptions::new().create(true).append(true).open(&path).ok();
     let _ = LOG.set(Mutex::new(file.map(|f| (path, f))));
-    write(&format!("--- Bird Post {} started", env!("CARGO_PKG_VERSION")));
+    write(&format!("--- My Mailbox {} started", env!("CARGO_PKG_VERSION")));
 }
 
 pub fn write(line: &str) {

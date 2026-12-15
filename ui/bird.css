@@ -56,3 +56,49 @@ html, body { margin: 0; height: 100%; background: transparent !important; overfl
   color: #fbe9dc; font: 700 14px "Courier Prime", monospace;
   animation: note-in .35s cubic-bezier(.2, 1.4, .4, 1) both;
 }
+.note.right-side { transform-origin: 10% 100%; }
+
+/* Rustic: a scrap of parchment pinned with a wax seal */
+:root[data-theme="rustic"] .note {
+  background:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .32  0 0 0 0 .22  0 0 0 0 .12  0 0 0 .1 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+    radial-gradient(ellipse at 50% 40%, #f7ebd0 0%, #efdfbd 55%, #e2c99c 100%);
+  box-shadow: inset 0 0 26px rgba(120,72,30,.25), 0 2px 4px rgba(40,22,10,.3), 0 18px 34px -14px rgba(40,22,10,.7);
+  color: #2e1d12;
+}
+:root[data-theme="rustic"] .note-pin {
+  top: -16px; width: 34px; height: 34px; margin-left: -17px; border-radius: 0;
+  background: url("img/wax-seal.svg") center / contain no-repeat; box-shadow: none;
+  filter: drop-shadow(0 2px 2px rgba(30,12,4,.45));
+}
+:root[data-theme="rustic"] .note-title { color: #8e2a1e; }
+:root[data-theme="rustic"] .note-subject { color: #5c3f2a; }
+:root[data-theme="rustic"] .note-hint { color: #8a6a4e; border-top-color: rgba(110,66,30,.35); }
+:root[data-theme="rustic"] .badge {
+  width: 40px; height: 40px; border-radius: 0; color: #f6dccb;
+  background: url("img/wax-seal.svg") center / contain no-repeat; box-shadow: none;
+  filter: drop-shadow(0 2px 2px rgba(30,12,4,.45));
+}
+
+/* rounded corners switched off */
+:root[data-rounded="off"] .note { border-radius: 0; }
+
+/* Fantasy: a scorched dispatch, nailed up with a war seal */
+:root[data-theme="fantasy"] .note {
+  background: radial-gradient(ellipse at 50% 42%, #f3e7c8 0%, #e6d3a8 55%, #c9ab78 88%, #a5814f 100%);
+  box-shadow: inset 0 0 0 1px rgba(60,28,8,.55), inset 0 0 18px rgba(70,32,8,.45), 0 2px 4px rgba(0,0,0,.5), 0 18px 34px -14px rgba(0,0,0,.85);
+  color: #1c120c;
+}
+:root[data-theme="fantasy"] .note-pin {
+  top: -18px; width: 38px; height: 38px; margin-left: -19px; border-radius: 0;
+  background: url("img/war-seal.svg") center / contain no-repeat; box-shadow: none;
+  filter: drop-shadow(0 2px 2px rgba(0,0,0,.6));
+}
+:root[data-theme="fantasy"] .note-title { color: #7c0f10; font-variant: small-caps; }
+:root[data-theme="fantasy"] .note-subject { color: #4a3424; }
+:root[data-theme="fantasy"] .note-hint { color: #6e5640; border-top-color: rgba(70,32,8,.4); }
+:root[data-theme="fantasy"] .badge {
+  width: 42px; height: 42px; border-radius: 0; color: #f3e0d0; text-shadow: 0 1px 2px #000;
+  background: url("img/war-seal.svg") center / contain no-repeat; box-shadow: none;
+  filter: drop-shadow(0 2px 2px rgba(0,0,0,.6));
+}

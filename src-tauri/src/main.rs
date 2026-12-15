@@ -7,19 +7,23 @@ mod gmail;
 mod local;
 mod mailbox;
 mod model;
+mod preview;
 mod store;
+mod vault;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::json;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::NewWindowResponse;
+use tauri::image::Image;
+use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt;
@@ -56,6 +60,19 @@ struct AppState {
     online: AtomicBool,
     /// Only files the user picked in the file dialog may be attached.
     picked: Mutex<HashSet<PathBuf>>,
+    /// The key that unseals the mail copy, while the mailbox is unlocked.
+    key: Mutex<Option<vault::Key>>,
+    /// The mailbox has a password and is locked: only the bird's watcher runs.
+    locked: AtomicBool,
+    /// Stops the watcher that runs while locked.
+    locked_watch: Mutex<Option<watch::Sender<bool>>>,
+    /// Why the mail copy couldn't be opened (say, its drive is unplugged).
+    storage_error: Mutex<Option<String>>,
+    last_activity: Mutex<Option<Instant>>,
+    /// Watchers for the accounts that aren't open, so the bird brings their letters too.
+    others: Mutex<Vec<watch::Sender<bool>>>,
+    /// Which account the letters the bird is carrying came to (the latest one).
+    pending_from: Mutex<Option<String>>,
 }
 
 type Res<T> = Result<T, String>;
@@ -72,39 +89,101 @@ fn backend(state: &AppState) -> Res<Backend> {
 // Starting and stopping the mail backend
 // ------------------------------------------------------------------------------------------
 
-fn stop_backend(app: &AppHandle) {
-    let old = app.state::<AppState>().backend.lock().unwrap().take();
+fn stop_backend(app: &AppHandle) -> Option<Arc<Mailbox>> {
+    let state = app.state::<AppState>();
+    if let Some(tx) = state.locked_watch.lock().unwrap().take() {
+        let _ = tx.send(true);
+    }
+    let old = state.backend.lock().unwrap().take();
     if let Some(Backend::Gmail(m, stop)) = old {
         let _ = stop.send(true);
-        tauri::async_runtime::spawn(async move { m.gmail.logout().await });
+        if let Err(e) = m.store.persist() {
+            diag!("could not save the sealed index: {e:#}");
+        }
+        let g = m.gmail.clone();
+        tauri::async_runtime::spawn(async move { g.logout().await });
+        return Some(m);
+    }
+    None
+}
+
+/// Stops the mailbox and waits for its copy worker to let go of the files.
+async fn stop_backend_and_wait(app: &AppHandle) {
+    if let Some(m) = stop_backend(app) {
+        let store = m.store.clone();
+        drop(m);
+        for _ in 0..80 {
+            if Arc::strong_count(&store) <= 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(125)).await;
+        }
+        let _ = store.persist();
     }
 }
 
-/// Where this account's copy of the mailbox lives: %LOCALAPPDATA%\com.birdpost.mailbox\mail\<address>.
+fn safe_name(email: &str) -> String {
+    email.chars().map(|c| if c.is_ascii_alphanumeric() || "@._-+".contains(c) { c } else { '_' }).collect()
+}
+
+/// The default home for mail copies: %LOCALAPPDATA%\com.mymailbox.app\mail.
+fn default_mail_root(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_local_data_dir().ok().map(|d| d.join("mail"))
+}
+
+/// Where mail copies are kept: the folder chosen in Settings, or the default.
+fn mail_root(app: &AppHandle) -> Option<PathBuf> {
+    match store::load(app).mail_root {
+        Some(r) if !r.is_empty() => Some(PathBuf::from(r)),
+        _ => default_mail_root(app),
+    }
+}
+
+/// This account's copy of the mailbox: <mail root>\<address>.
 fn mail_dir(app: &AppHandle, email: &str) -> Option<PathBuf> {
-    let safe: String = email.chars().map(|c| if c.is_ascii_alphanumeric() || "@._-+".contains(c) { c } else { '_' }).collect();
-    app.path().app_local_data_dir().ok().map(|d| d.join("mail").join(safe))
+    mail_root(app).map(|d| d.join(safe_name(email)))
 }
 
 const DEFAULT_KEEP_DAYS: u32 = 365;
 
-fn keep_days(app: &AppHandle) -> u32 {
-    store::load(app).keep_days.unwrap_or(DEFAULT_KEEP_DAYS)
+fn keep_days(app: &AppHandle, email: &str) -> u32 {
+    store::load(app).keep_days_for(email).unwrap_or(DEFAULT_KEEP_DAYS)
 }
 
 fn start_gmail(app: &AppHandle, account: Account) -> Res<()> {
     stop_backend(app);
+    let state = app.state::<AppState>();
+    *state.storage_error.lock().unwrap() = None;
     let dir = mail_dir(app, &account.email).ok_or("No folder for the mail copy.")?;
-    let local = Arc::new(LocalStore::open(dir).map_err(|e| {
-        diag!("could not open the mail copy: {e:#}");
-        format!("Could not open the copy of your mail on this computer: {e:#}")
-    })?);
+    let key = state.key.lock().unwrap().clone();
+    if key.is_none() && vault::is_locked(&dir) {
+        start_locked(app, account);
+        return Ok(());
+    }
+    let missing_root = mail_root(app).is_some_and(|r| !r.exists()) && store::load(app).mail_root.is_some();
+    let opened = if missing_root {
+        Err(anyhow::anyhow!("The folder isn't there (is the drive plugged in?)"))
+    } else {
+        LocalStore::open(dir.clone(), key)
+    };
+    let local = match opened {
+        Ok(l) => Arc::new(l),
+        Err(e) => {
+            diag!("could not open the mail copy: {e:#}");
+            let msg = format!("Your letters are kept in {}, but they can’t be opened there right now: {e:#}", dir.display());
+            *state.storage_error.lock().unwrap() = Some(msg.clone());
+            // Still let the bird bring news of new mail.
+            start_watch_only(app, account);
+            return Err(msg);
+        }
+    };
+    state.locked.store(false, Ordering::SeqCst);
     let (tx, rx) = watch::channel(false);
     let (c1, c2) = (app.clone(), app.clone());
     let mailbox = mailbox::start(
         account.clone(),
         local,
-        keep_days(app),
+        keep_days(app, &account.email),
         rx.clone(),
         move || {
             let _ = c1.emit_to("main", "mail:changed", ());
@@ -118,12 +197,13 @@ fn start_gmail(app: &AppHandle, account: Account) -> Res<()> {
     state.pending.lock().unwrap().clear();
 
     let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
+    let (e1, e2) = (account.email.clone(), account.email.clone());
     gmail::spawn_watcher(
-        account,
-        store::load(app).inbox_mark,
+        account.clone(),
+        store::mark_for(app, &account.email),
         rx,
-        move |mark| store::update(&a1, |s| s.inbox_mark = Some(mark)),
-        move |NewMail { messages, while_away }| on_new_mail(&a2, messages, while_away, false),
+        move |mark| store::set_mark(&a1, &e1, mark),
+        move |NewMail { messages, while_away }| on_new_mail(&a2, Some(e2.clone()), messages, while_away, false),
         move |online| {
             a3.state::<AppState>().online.store(online, Ordering::Relaxed);
             let _ = a3.emit_to("main", "mail:status", if online { "online" } else { "offline" });
@@ -132,6 +212,103 @@ fn start_gmail(app: &AppHandle, account: Account) -> Res<()> {
     );
     refresh_tray(app);
     Ok(())
+}
+
+/// Locked: nothing of the copy is opened, but the bird still says when mail comes.
+fn start_locked(app: &AppHandle, account: Account) {
+    app.state::<AppState>().locked.store(true, Ordering::SeqCst);
+    start_watch_only(app, account);
+}
+
+fn start_watch_only(app: &AppHandle, account: Account) {
+    let state = app.state::<AppState>();
+    let (tx, rx) = watch::channel(false);
+    if let Some(old) = state.locked_watch.lock().unwrap().replace(tx) {
+        let _ = old.send(true);
+    }
+    let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
+    let (e1, e2) = (account.email.clone(), account.email.clone());
+    gmail::spawn_watcher(
+        account.clone(),
+        store::mark_for(app, &account.email),
+        rx,
+        move |mark| store::set_mark(&a1, &e1, mark),
+        move |NewMail { messages, while_away }| on_new_mail(&a2, Some(e2.clone()), messages, while_away, false),
+        move |online| {
+            a3.state::<AppState>().online.store(online, Ordering::Relaxed);
+            let _ = a3.emit_to("main", "mail:status", if online { "online" } else { "offline" });
+        },
+        || {},
+    );
+    refresh_tray(app);
+}
+
+/// Keeps watch on every account that isn't open, so the bird brings their letters too.
+fn start_others(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    for old in state.others.lock().unwrap().drain(..) {
+        let _ = old.send(true);
+    }
+    if is_demo(app) {
+        return;
+    }
+    for account in store::other_accounts(app) {
+        let (tx, rx) = watch::channel(false);
+        let (a1, a2) = (app.clone(), app.clone());
+        let (e1, e2) = (account.email.clone(), account.email.clone());
+        gmail::spawn_watcher(
+            account.clone(),
+            store::mark_for(app, &account.email),
+            rx,
+            move |mark| store::set_mark(&a1, &e1, mark),
+            move |NewMail { messages, while_away }| on_new_mail(&a2, Some(e2.clone()), messages, while_away, false),
+            |_| {},
+            || {},
+        );
+        state.others.lock().unwrap().push(tx);
+    }
+}
+
+/// Forgets everything about the open mailbox's session (its key above all) before another opens.
+fn reset_session(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    *state.key.lock().unwrap() = None;
+    state.locked.store(false, Ordering::SeqCst);
+    *state.storage_error.lock().unwrap() = None;
+}
+
+/// Opens another of your accounts in the mail window.
+async fn switch_to(app: &AppHandle, email: &str) -> Res<()> {
+    let account = store::load_account_for(app, email)
+        .ok_or("The password for that account is missing. Add the account again.")?;
+    stop_backend_and_wait(app).await;
+    reset_session(app);
+    store::activate(app, &account.email);
+    let _ = start_gmail(app, account); // a storage problem shows in the window
+    start_others(app);
+    refresh_tray(app);
+    let _ = app.emit_to("main", "app:switched", ());
+    diag!("switched account");
+    Ok(())
+}
+
+fn is_locked(app: &AppHandle) -> bool {
+    app.state::<AppState>().locked.load(Ordering::SeqCst)
+}
+
+/// Locks the mailbox: saves and closes the copy, forgets the key, and tells the window.
+async fn lock_mailbox(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.key.lock().unwrap().is_none() {
+        return; // no password set, or already locked
+    }
+    stop_backend_and_wait(app).await;
+    *state.key.lock().unwrap() = None;
+    if let Some(account) = store::load_account(app) {
+        start_locked(app, account);
+    }
+    let _ = app.emit_to("main", "app:locked", ());
+    diag!("mailbox locked");
 }
 
 fn start_demo(app: &AppHandle) {
@@ -156,7 +333,7 @@ fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
 }
 
 /// Shows the mail window, building it if it was closed. Closing it really closes it,
-/// so an idle Bird Post in the tray holds no web view at all.
+/// so an idle My Mailbox in the tray holds no web view at all.
 fn show_main(app: &AppHandle) {
     if let Some(w) = main_window(app) {
         let _ = w.unminimize();
@@ -181,10 +358,16 @@ fn show_main(app: &AppHandle) {
     });
 }
 
-fn on_new_mail(app: &AppHandle, messages: Vec<Summary>, while_away: bool, test: bool) {
-    let _ = app.emit_to("main", "mail:changed", ());
-    // If you're already looking at the mailbox, the bird doesn't need to fly in.
-    if !test {
+fn on_new_mail(app: &AppHandle, account: Option<String>, messages: Vec<Summary>, while_away: bool, test: bool) {
+    let active = store::load(app).email;
+    let for_open = account.is_none() || account.as_deref().map(str::to_lowercase) == active.as_deref().map(str::to_lowercase);
+    if for_open {
+        let _ = app.emit_to("main", "mail:changed", ());
+    } else {
+        let _ = app.emit_to("main", "accounts:changed", ());
+    }
+    // If you're already looking at that mailbox, the bird doesn't need to fly in.
+    if !test && for_open {
         if let Some(w) = main_window(app) {
             let looking = w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && !w.is_minimized().unwrap_or(false);
             if looking {
@@ -199,6 +382,7 @@ fn on_new_mail(app: &AppHandle, messages: Vec<Summary>, while_away: bool, test: 
         all.extend(pending.drain(..));
         all.truncate(50);
         *pending = all;
+        *state.pending_from.lock().unwrap() = account.or(active);
     }
     deliver_bird(app, while_away);
 }
@@ -211,6 +395,15 @@ struct BirdPayload {
     from: String,
     subject: String,
     chirp: bool,
+    courier: String,
+    fly_from: String,
+    perch: String,
+    theme: String,
+    rounded: bool,
+    /// Locked: the note doesn't say who wrote or what about.
+    locked: bool,
+    /// Which of your accounts it came to (only when you have more than one).
+    account: String,
 }
 
 fn deliver_bird(app: &AppHandle, while_away: bool) {
@@ -238,12 +431,24 @@ fn deliver_bird(app: &AppHandle, while_away: bool) {
         let state = app.state::<AppState>();
         let pending = state.pending.lock().unwrap();
         let Some(latest) = pending.first() else { return };
+        let s = store::load(app);
+        let to = state.pending_from.lock().unwrap().clone().or_else(|| s.email.clone()).unwrap_or_default();
+        let is_open = s.email.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(&to));
+        // Letters for a sealed mailbox don't say who wrote or what about.
+        let locked = if is_open { is_locked(app) } else { mail_dir(app, &to).is_some_and(|d| vault::is_locked(&d)) };
         BirdPayload {
             count: pending.len(),
             while_away,
-            from: if latest.from.name.is_empty() { latest.from.address.clone() } else { latest.from.name.clone() },
-            subject: latest.subject.clone(),
-            chirp: store::load(app).chirp.unwrap_or(true),
+            from: if locked { String::new() } else if latest.from.name.is_empty() { latest.from.address.clone() } else { latest.from.name.clone() },
+            subject: if locked { String::new() } else { latest.subject.clone() },
+            chirp: s.chirp_for(&to),
+            courier: s.courier.clone().unwrap_or_else(|| "robin".into()),
+            fly_from: s.fly_from.clone().unwrap_or_else(|| "left".into()),
+            perch: s.perch.clone().unwrap_or_else(|| "right".into()),
+            theme: theme(app),
+            rounded: s.rounded.unwrap_or(true),
+            locked,
+            account: if s.accounts.len() > 1 { to } else { String::new() },
         }
     };
     if !bird.is_visible().unwrap_or(false) {
@@ -302,17 +507,31 @@ fn start_hover_poller(app: AppHandle) {
 fn app_state(app: AppHandle, state: State<'_, AppState>) -> serde_json::Value {
     let demo = is_demo(&app);
     let settings = store::load(&app);
-    let signed_in = state.backend.lock().unwrap().is_some();
+    let locked = state.locked.load(Ordering::SeqCst);
+    let storage_error = state.storage_error.lock().unwrap().clone();
+    let signed_in = state.backend.lock().unwrap().is_some() || locked || storage_error.is_some();
     let from_bird = state.open_on_start.lock().unwrap().take();
     json!({
         "signedIn": signed_in,
+        "locked": locked,
+        "storageError": storage_error,
+        "look": look(&app),
         "fromBird": from_bird.is_some(),
         "birdUid": from_bird.flatten(),
         "demo": demo,
         "online": state.online.load(Ordering::Relaxed),
-        "email": if demo { Some("you@example.com".to_string()) } else { settings.email },
-        "name": if demo { Some("You".to_string()) } else { settings.name },
+        "email": if demo { Some("you@example.com".to_string()) } else { settings.email.clone() },
+        "name": if demo { Some("You".to_string()) } else { settings.active().and_then(|a| a.name.clone()) },
+        "accounts": accounts_json(&settings),
     })
+}
+
+fn accounts_json(s: &store::Settings) -> serde_json::Value {
+    let active = s.email.clone().unwrap_or_default();
+    s.accounts
+        .iter()
+        .map(|a| json!({ "email": a.email, "name": a.name, "active": a.email.eq_ignore_ascii_case(&active) }))
+        .collect()
 }
 
 #[tauri::command]
@@ -327,8 +546,19 @@ async fn sign_in(app: AppHandle, email: String, name: String, password: String) 
     }
     let account = Account { email, name: name.trim().to_string(), password };
     Gmail::verify(&account).await.map_err(|e| format!("{e:#}"))?;
+    // Adding another account: put the open one away first (and forget its key).
+    stop_backend_and_wait(&app).await;
+    reset_session(&app);
     store::save_account(&app, &account).map_err(|e| format!("{e:#}"))?;
-    start_gmail(&app, account)
+    let r = start_gmail(&app, account);
+    start_others(&app);
+    refresh_tray(&app);
+    r
+}
+
+#[tauri::command]
+async fn switch_account(app: AppHandle, email: String) -> Res<()> {
+    switch_to(&app, &email).await
 }
 
 #[tauri::command]
@@ -336,15 +566,24 @@ fn begin_demo(app: AppHandle) {
     start_demo(&app);
 }
 
+/// Signs out of the open account; another of yours, if any, opens in its place.
 #[tauri::command]
-fn sign_out(app: AppHandle) {
-    let email = store::load(&app).email;
-    stop_backend(&app);
-    store::clear_account(&app);
+async fn sign_out(app: AppHandle) {
+    let settings = store::load(&app);
+    let email = settings.email;
+    stop_backend_and_wait(&app).await;
+    reset_session(&app);
+    if let Some(next) = store::clear_account(&app).and_then(|e| store::load_account_for(&app, &e)) {
+        let _ = start_gmail(&app, next);
+    }
+    start_others(&app);
     refresh_tray(&app);
-    // Signing out takes your mail off this computer too.
-    if let Some(dir) = email.and_then(|e| mail_dir(&app, &e)) {
-        remove_dir_soon(dir);
+    // Signing out takes your mail off this computer too, unless you keep it in a folder of
+    // your own choosing (say on an external drive): that copy is yours to keep or carry.
+    if settings.mail_root.is_none() {
+        if let Some(dir) = email.and_then(|e| mail_dir(&app, &e)) {
+            remove_dir_soon(dir);
+        }
     }
 }
 
@@ -369,16 +608,29 @@ fn remove_dir_soon(dir: PathBuf) {
 fn get_settings(app: AppHandle, state: State<'_, AppState>) -> serde_json::Value {
     let settings = store::load(&app);
     let backend = state.backend.lock().unwrap().clone();
-    let (storage, folder) = match &backend {
-        Some(Backend::Gmail(m, _)) => (Some(m.progress()), Some(m.store.dir().to_string_lossy().to_string())),
-        _ => (None, None),
+    let storage = match &backend {
+        Some(Backend::Gmail(m, _)) => Some(m.progress()),
+        _ => None,
     };
+    let folder = settings.email.as_deref().and_then(|e| mail_dir(&app, e)).map(|d| d.to_string_lossy().to_string());
+    let lock_dir = settings.email.as_deref().and_then(|e| mail_dir(&app, e));
     json!({
+        "look": look(&app),
+        "courier": settings.courier.clone().unwrap_or_else(|| "robin".into()),
+        "flyFrom": settings.fly_from.clone().unwrap_or_else(|| "left".into()),
+        "perch": settings.perch.clone().unwrap_or_else(|| "right".into()),
+        "lockSet": lock_dir.is_some_and(|d| vault::is_locked(&d)),
+        "lockAfter": settings.lock_after.unwrap_or(15),
+        "customFolder": settings.mail_root.is_some(),
+        "sealed": matches!(&backend, Some(Backend::Gmail(m, _)) if m.store.is_sealed()),
+        "stripEmoji": settings.strip_emoji.unwrap_or(false),
+        "sounds": settings.sounds.unwrap_or(true),
         "demo": matches!(backend, Some(Backend::Demo(_))),
         "email": settings.email,
-        "name": settings.name,
-        "keepDays": settings.keep_days.unwrap_or(DEFAULT_KEEP_DAYS),
-        "chirp": settings.chirp.unwrap_or(true),
+        "name": settings.active().and_then(|a| a.name.clone()),
+        "keepDays": settings.email.as_deref().and_then(|e| settings.keep_days_for(e)).unwrap_or(DEFAULT_KEEP_DAYS),
+        "chirp": settings.email.as_deref().map_or(true, |e| settings.chirp_for(e)),
+        "accounts": accounts_json(&settings),
         "autostart": app.autolaunch().is_enabled().unwrap_or(false),
         "storage": storage,
         "folder": folder,
@@ -392,6 +644,14 @@ struct SettingsPatch {
     keep_days: Option<u32>,
     chirp: Option<bool>,
     autostart: Option<bool>,
+    theme: Option<String>,
+    rounded: Option<bool>,
+    courier: Option<String>,
+    fly_from: Option<String>,
+    perch: Option<String>,
+    lock_after: Option<u32>,
+    strip_emoji: Option<bool>,
+    sounds: Option<bool>,
 }
 
 #[tauri::command]
@@ -399,18 +659,50 @@ fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: SettingsPa
     if let Some(on) = patch.autostart {
         let al = app.autolaunch();
         if on { al.enable() } else { al.disable() }.map_err(err)?;
+        store::update(&app, |s| s.autostart_off = Some(!on));
     }
     store::update(&app, |s| {
-        if let Some(name) = &patch.name {
-            s.name = Some(name.trim().to_string());
+        // These belong to the open account alone.
+        if let Some(a) = s.active_mut() {
+            if let Some(name) = &patch.name {
+                a.name = Some(name.trim().to_string());
+            }
+            if let Some(days) = patch.keep_days {
+                a.keep_days = Some(days);
+            }
+            if let Some(on) = patch.chirp {
+                a.chirp = Some(on);
+            }
         }
-        if let Some(days) = patch.keep_days {
-            s.keep_days = Some(days);
+        let pick = |v: &Option<String>, allowed: &[&str]| v.as_ref().filter(|x| allowed.contains(&x.as_str())).cloned();
+        if let Some(t) = pick(&patch.theme, &["cafe", "rustic", "fantasy"]) {
+            s.theme = Some(t);
         }
-        if let Some(on) = patch.chirp {
-            s.chirp = Some(on);
+        if let Some(c) = pick(&patch.courier, &["robin", "eagle", "dragon"]) {
+            s.courier = Some(c);
+        }
+        if let Some(f) = pick(&patch.fly_from, &["left", "right"]) {
+            s.fly_from = Some(f);
+        }
+        if let Some(p) = pick(&patch.perch, &["left", "right"]) {
+            s.perch = Some(p);
+        }
+        if let Some(r) = patch.rounded {
+            s.rounded = Some(r);
+        }
+        if let Some(m) = patch.lock_after {
+            s.lock_after = Some(m);
+        }
+        if let Some(e) = patch.strip_emoji {
+            s.strip_emoji = Some(e);
+        }
+        if let Some(on) = patch.sounds {
+            s.sounds = Some(on);
         }
     });
+    if patch.theme.is_some() || patch.rounded.is_some() {
+        apply_look(&app);
+    }
     if let Some(Backend::Gmail(m, _)) = state.backend.lock().unwrap().clone() {
         if let Some(name) = &patch.name {
             m.gmail.set_name(name.trim());
@@ -452,6 +744,366 @@ async fn reset_local_copy(app: AppHandle) -> Res<()> {
     }
     diag!("mail copy reset");
     start_gmail(&app, account)
+}
+
+// ------------------------------------------------------------------------------------------
+// The look: theme, rounded corners, and the matching app icon
+// ------------------------------------------------------------------------------------------
+
+fn theme(app: &AppHandle) -> String {
+    store::load(app).theme.filter(|t| t == "rustic" || t == "fantasy").unwrap_or_else(|| "cafe".into())
+}
+
+fn look(app: &AppHandle) -> serde_json::Value {
+    let s = store::load(app);
+    json!({
+        "theme": theme(app),
+        "rounded": s.rounded.unwrap_or(true),
+        "courier": s.courier.unwrap_or_else(|| "robin".into()),
+        "stripEmoji": s.strip_emoji.unwrap_or(false),
+        "sounds": s.sounds.unwrap_or(true),
+        "flyFrom": s.fly_from.clone().unwrap_or_else(|| "left".into()),
+    })
+}
+
+fn theme_icon(theme: &str) -> Option<Image<'static>> {
+    let bytes: &'static [u8] = match theme {
+        "rustic" => include_bytes!("../icons/theme-rustic.png"),
+        "fantasy" => include_bytes!("../icons/theme-fantasy.png"),
+        _ => include_bytes!("../icons/theme-cafe.png"),
+    };
+    Image::from_bytes(bytes).ok()
+}
+
+/// Square or rounded window corners (Windows 11 rounds undecorated windows by default).
+#[cfg(windows)]
+fn set_window_corners(w: &WebviewWindow, _rounded: bool) {
+    // The page draws the envelope (and its corners) on a see-through window, so Windows
+    // must neither clip the corners nor draw its own border around the rectangle.
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND};
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+    if let Ok(hwnd) = w.hwnd() {
+        let pref: i32 = DWMWCP_DONOTROUND;
+        unsafe {
+            DwmSetWindowAttribute(hwnd.0 as _, DWMWA_WINDOW_CORNER_PREFERENCE as u32, &pref as *const i32 as *const _, 4);
+            DwmSetWindowAttribute(hwnd.0 as _, DWMWA_BORDER_COLOR as u32, &DWMWA_COLOR_NONE as *const u32 as *const _, 4);
+        }
+    }
+}
+#[cfg(not(windows))]
+fn set_window_corners(_: &WebviewWindow, _: bool) {}
+
+/// Puts the chosen theme's icon on the window and tray, and the chosen corners on the window.
+fn apply_look(app: &AppHandle) {
+    let t = theme(app);
+    let icon = theme_icon(&t);
+    if let Some(w) = main_window(app) {
+        if let Some(i) = icon.clone() {
+            let _ = w.set_icon(i);
+        }
+        set_window_corners(&w, store::load(app).rounded.unwrap_or(true));
+    }
+    if let (Some(tray), Some(i)) = (app.tray_by_id("main"), icon) {
+        let _ = tray.set_icon(Some(i));
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// The lock
+// ------------------------------------------------------------------------------------------
+
+fn account_dir(app: &AppHandle) -> Res<PathBuf> {
+    let email = store::load(app).email.ok_or("Not signed in.")?;
+    mail_dir(app, &email).ok_or_else(|| "No mail folder.".to_string())
+}
+
+/// Argon2 takes a moment on purpose; keep it off the async workers.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Res<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(err)?.map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn unlock(app: AppHandle, password: String) -> Res<()> {
+    let dir = account_dir(&app)?;
+    let key = blocking(move || vault::unlock(&dir, &password)).await?;
+    let account = store::load_account(&app).ok_or("Not signed in.")?;
+    *app.state::<AppState>().key.lock().unwrap() = Some(key);
+    touch_activity(&app);
+    diag!("mailbox unlocked");
+    start_gmail(&app, account)
+}
+
+#[tauri::command]
+async fn lock_now(app: AppHandle) {
+    lock_mailbox(&app).await;
+}
+
+/// Turns the lock on: seals the copy already on this computer with a new password.
+#[tauri::command]
+async fn set_lock(app: AppHandle, password: String) -> Res<()> {
+    if password.chars().count() < 6 {
+        return Err("Pick a password of at least 6 characters.".into());
+    }
+    let dir = account_dir(&app)?;
+    if vault::is_locked(&dir) {
+        return Err("The mailbox already has a password.".into());
+    }
+    let account = store::load_account(&app).ok_or("Not signed in.")?;
+    stop_backend_and_wait(&app).await;
+    let d = dir.clone();
+    let key = blocking(move || {
+        std::fs::create_dir_all(&d)?;
+        // Seal what's here first; write the lock last, so an interrupted run leaves a plain copy.
+        let key = vault::create(&d.join(".new-lock"), &password)?;
+        LocalStore::rekey(&d, None, Some(&key))?;
+        std::fs::rename(d.join(".new-lock").join(vault::LOCK_FILE), d.join(vault::LOCK_FILE))?;
+        let _ = std::fs::remove_dir(d.join(".new-lock"));
+        Ok(key)
+    })
+    .await;
+    let key = match key {
+        Ok(k) => k,
+        Err(e) => {
+            let _ = start_gmail(&app, account);
+            return Err(e);
+        }
+    };
+    *app.state::<AppState>().key.lock().unwrap() = Some(key);
+    touch_activity(&app);
+    diag!("mailbox lock set");
+    start_gmail(&app, account)
+}
+
+#[tauri::command]
+async fn change_lock(app: AppHandle, old: String, new: String) -> Res<()> {
+    if new.chars().count() < 6 {
+        return Err("Pick a password of at least 6 characters.".into());
+    }
+    let dir = account_dir(&app)?;
+    blocking(move || vault::change_password(&dir, &old, &new)).await
+}
+
+/// Takes the lock off: unseals the copy back to plain files.
+#[tauri::command]
+async fn remove_lock(app: AppHandle, password: String) -> Res<()> {
+    let dir = account_dir(&app)?;
+    let d = dir.clone();
+    let key = blocking(move || vault::unlock(&d, &password)).await?;
+    let account = store::load_account(&app).ok_or("Not signed in.")?;
+    stop_backend_and_wait(&app).await;
+    let d = dir.clone();
+    let k = key.clone();
+    let result = blocking(move || {
+        LocalStore::rekey(&d, Some(&k), None)?;
+        std::fs::remove_file(d.join(vault::LOCK_FILE))?;
+        Ok(())
+    })
+    .await;
+    let state = app.state::<AppState>();
+    *state.key.lock().unwrap() = if result.is_ok() { None } else { Some(key) };
+    state.locked.store(false, Ordering::SeqCst);
+    let restarted = start_gmail(&app, account);
+    result.and(restarted)
+}
+
+/// Forgot the password: throw this copy away (Gmail keeps the originals) and start afresh.
+#[tauri::command]
+async fn forget_locked_copy(app: AppHandle) -> Res<()> {
+    let dir = account_dir(&app)?;
+    let account = store::load_account(&app).ok_or("Not signed in.")?;
+    stop_backend_and_wait(&app).await;
+    for _ in 0..40 {
+        if !dir.exists() || std::fs::remove_dir_all(&dir).is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let state = app.state::<AppState>();
+    *state.key.lock().unwrap() = None;
+    state.locked.store(false, Ordering::SeqCst);
+    diag!("locked copy discarded");
+    start_gmail(&app, account)
+}
+
+fn touch_activity(app: &AppHandle) {
+    *app.state::<AppState>().last_activity.lock().unwrap() = Some(Instant::now());
+}
+
+/// The window says you're still here (sent at most every half minute while you use it).
+#[tauri::command]
+fn activity(app: AppHandle) {
+    touch_activity(&app);
+}
+
+/// Locks the mailbox after the chosen minutes without use (whether the window is open or not).
+fn start_auto_lock(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            let minutes = store::load(&app).lock_after.unwrap_or(15);
+            if minutes == 0 {
+                continue;
+            }
+            let state = app.state::<AppState>();
+            if state.key.lock().unwrap().is_none() {
+                continue;
+            }
+            let idle = state.last_activity.lock().unwrap().map(|t| t.elapsed()).unwrap_or_default();
+            if idle >= Duration::from_secs(minutes as u64 * 60) {
+                lock_mailbox(&app).await;
+            }
+        }
+    });
+}
+
+// ------------------------------------------------------------------------------------------
+// Where the copy is kept
+// ------------------------------------------------------------------------------------------
+
+async fn pick_folder(app: &AppHandle, title: &str) -> Res<Option<PathBuf>> {
+    let dialog = app.dialog().file().set_title(title);
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_folder()).await.map_err(err)?;
+    Ok(picked.and_then(|f| f.into_path().ok()))
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+fn restart_after_move(app: &AppHandle) -> Res<()> {
+    match store::load_account(app) {
+        Some(account) => start_gmail(app, account),
+        None => Ok(()),
+    }
+}
+
+/// Moves the copy (letters, index and lock) to a folder you choose, such as an external drive.
+#[tauri::command]
+async fn move_mail_folder(app: AppHandle) -> Res<Option<String>> {
+    let Some(root) = pick_folder(&app, "Where should your letters be kept?").await? else { return Ok(None) };
+    let root = root.join("My Mailbox");
+    let email = store::load(&app).email.ok_or("Not signed in.")?;
+    let old = mail_dir(&app, &email).ok_or("No mail folder.")?;
+    let new = root.join(safe_name(&email));
+    if new == old {
+        return Ok(Some(root.to_string_lossy().to_string()));
+    }
+    if local::has_copy(&new) {
+        return Err(format!("There is already a copy of {email} in {}. Use “Open a copy from another folder” to switch to it.", new.display()));
+    }
+    stop_backend_and_wait(&app).await;
+    let (o, n) = (old.clone(), new.clone());
+    let moved = blocking(move || {
+        if o.exists() {
+            // A rename is instant on the same drive; across drives, copy then remove.
+            if std::fs::rename(&o, &n).is_err() {
+                copy_dir(&o, &n)?;
+                std::fs::remove_dir_all(&o)?;
+            }
+        } else {
+            std::fs::create_dir_all(&n)?;
+        }
+        Ok(())
+    })
+    .await;
+    if let Err(e) = moved {
+        let _ = restart_after_move(&app);
+        return Err(format!("Could not move the letters: {e}"));
+    }
+    let is_default = default_mail_root(&app).is_some_and(|d| d == root);
+    store::update(&app, |s| s.mail_root = if is_default { None } else { Some(root.to_string_lossy().to_string()) });
+    diag!("mail copy moved");
+    let _ = restart_after_move(&app);
+    Ok(Some(root.to_string_lossy().to_string()))
+}
+
+/// Points the app at a copy that already exists, say on a drive brought from another computer.
+#[tauri::command]
+async fn use_mail_folder(app: AppHandle) -> Res<Option<serde_json::Value>> {
+    let Some(picked) = pick_folder(&app, "Choose the folder that holds your letters").await? else { return Ok(None) };
+    let email = store::load(&app).email;
+    // Accept the "My Mailbox" folder, the address folder inside it, or the folder above.
+    let mut candidates = vec![picked.clone(), picked.join("My Mailbox")];
+    if let Some(parent) = picked.parent() {
+        if local::has_copy(&picked) {
+            candidates.insert(0, parent.to_path_buf());
+        }
+    }
+    let found = candidates.into_iter().find_map(|root| {
+        let copies: Vec<String> = std::fs::read_dir(&root)
+            .ok()?
+            .flatten()
+            .filter(|e| local::has_copy(&e.path()))
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        let pick = match &email {
+            Some(e) => copies.iter().find(|c| **c == safe_name(e)).cloned(),
+            None => copies.first().cloned(),
+        }?;
+        Some((root, pick))
+    });
+    let Some((root, address)) = found else {
+        return Err(match email {
+            Some(e) => format!("There’s no copy of {e}’s mail in that folder."),
+            None => "There’s no copy of a mailbox in that folder.".into(),
+        });
+    };
+    stop_backend_and_wait(&app).await;
+    let is_default = default_mail_root(&app).is_some_and(|d| d == root);
+    store::update(&app, |s| s.mail_root = if is_default { None } else { Some(root.to_string_lossy().to_string()) });
+    *app.state::<AppState>().key.lock().unwrap() = None;
+    diag!("switched to a mail copy in another folder");
+    let _ = restart_after_move(&app);
+    Ok(Some(json!({ "folder": root.to_string_lossy(), "address": address })))
+}
+
+/// Back to the default folder (the copy there, if any, is used; a new one is made if not).
+#[tauri::command]
+async fn use_default_mail_folder(app: AppHandle) -> Res<()> {
+    stop_backend_and_wait(&app).await;
+    store::update(&app, |s| s.mail_root = None);
+    *app.state::<AppState>().key.lock().unwrap() = None;
+    restart_after_move(&app)
+}
+
+#[tauri::command]
+async fn retry_storage(app: AppHandle) -> Res<()> {
+    restart_after_move(&app)
+}
+
+// ------------------------------------------------------------------------------------------
+// Looking at attachments inside the app
+// ------------------------------------------------------------------------------------------
+
+async fn attachment_of(state: &AppState, folder_id: &str, uid: u32, index: usize) -> Res<(String, Vec<u8>)> {
+    match backend(state)? {
+        Backend::Gmail(m, _) => m.attachment(folder_id, uid, index).await.map_err(|e| format!("{e:#}")),
+        Backend::Demo(d) => d.lock().unwrap().attachment(uid, index),
+    }
+}
+
+/// The attachment's bytes, for pictures, PDFs, audio, video and text shown in the viewer.
+#[tauri::command]
+async fn attachment_bytes(state: State<'_, AppState>, folder_id: String, uid: u32, index: usize) -> Res<Response> {
+    let (_, bytes) = attachment_of(&state, &folder_id, uid, index).await?;
+    Ok(Response::new(bytes))
+}
+
+/// Word, Excel and PowerPoint files turned into a simple page.
+#[tauri::command]
+async fn attachment_html(state: State<'_, AppState>, folder_id: String, uid: u32, index: usize) -> Res<String> {
+    let (name, bytes) = attachment_of(&state, &folder_id, uid, index).await?;
+    blocking(move || preview::office_to_html(&name, &bytes)).await
 }
 
 #[tauri::command]
@@ -605,12 +1257,28 @@ fn bird_hitbox(state: State<'_, AppState>, rect: Option<(f64, f64, f64, f64)>) {
 fn bird_clicked(app: AppHandle, state: State<'_, AppState>) {
     let letters: Vec<Summary> = state.pending.lock().unwrap().drain(..).collect();
     let uid = if letters.len() == 1 && letters[0].uid != 0 { Some(letters[0].uid) } else { None };
-    if main_window(&app).is_some() {
-        show_main(&app);
+    // The letters came to an account that isn't open: open that one first.
+    let to = state.pending_from.lock().unwrap().take();
+    let open = store::load(&app).email;
+    if let Some(to) = to.filter(|t| open.as_deref().is_some_and(|o| !o.eq_ignore_ascii_case(t))) {
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = switch_to(&app, &to).await {
+                diag!("could not switch: {e}");
+            }
+            open_from_bird(&app, uid);
+        });
+        return;
+    }
+    open_from_bird(&app, uid);
+}
+
+fn open_from_bird(app: &AppHandle, uid: Option<u32>) {
+    if main_window(app).is_some() {
+        show_main(app);
         let _ = app.emit_to("main", "mail:openFromBird", json!({ "uid": uid }));
     } else {
-        *state.open_on_start.lock().unwrap() = Some(uid); // picked up by `app_state`
-        show_main(&app);
+        *app.state::<AppState>().open_on_start.lock().unwrap() = Some(uid); // picked up by `app_state`
+        show_main(app);
     }
 }
 
@@ -648,57 +1316,95 @@ fn send_test_bird(app: &AppHandle) {
     match backend {
         Some(Backend::Demo(d)) => {
             let letter = d.lock().unwrap().deliver_test_letter();
-            on_new_mail(app, vec![letter], false, true);
+            on_new_mail(app, None, vec![letter], false, true);
         }
         Some(Backend::Gmail(..)) => {
-            let test = model::summary_from_header(0, b"From: Bird Post <bird@localhost>\r\nSubject: Just checking my wings!\r\n\r\n", false, false, None);
-            on_new_mail(app, vec![test], false, true);
+            let test = model::summary_from_header(0, b"From: My Mailbox <bird@localhost>\r\nSubject: Just checking my wings!\r\n\r\n", false, false, None);
+            on_new_mail(app, None, vec![test], false, true);
         }
         None => {}
     }
 }
 
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let signed_in = app.state::<AppState>().backend.lock().unwrap().is_some();
-    let chirp = store::load(app).chirp.unwrap_or(true);
+    let state = app.state::<AppState>();
+    let signed_in = state.backend.lock().unwrap().is_some() || state.locked.load(Ordering::SeqCst);
+    let can_lock = state.key.lock().unwrap().is_some();
+    let settings = store::load(app);
+    let chirp = settings.email.as_deref().map_or(true, |e| settings.chirp_for(e));
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
-    Menu::with_items(
+    let menu = Menu::with_items(
         app,
         &[
-            &MenuItem::with_id(app, "open", "Open Bird Post", true, None::<&str>)?,
+            &MenuItem::with_id(app, "open", "Open My Mailbox", true, None::<&str>)?,
             &MenuItem::with_id(app, "test", "Send a test bird", signed_in, None::<&str>)?,
+            &MenuItem::with_id(app, "lock", "Lock the mailbox", can_lock, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &CheckMenuItem::with_id(app, "chirp", "Chirp when mail arrives", true, chirp, None::<&str>)?,
             &CheckMenuItem::with_id(app, "autostart", "Start with Windows", true, autostart, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
         ],
-    )
+    )?;
+    // With several accounts, any of them can be opened from here.
+    if settings.accounts.len() > 1 {
+        let active = settings.email.clone().unwrap_or_default();
+        let mut at = 1;
+        for a in &settings.accounts {
+            let on = a.email.eq_ignore_ascii_case(&active);
+            let item = CheckMenuItem::with_id(app, format!("acct:{}", a.email), &a.email, !on, on, None::<&str>)?;
+            menu.insert(&item, at)?;
+            at += 1;
+        }
+        menu.insert(&PredefinedMenuItem::separator(app)?, at)?;
+    }
+    Ok(menu)
 }
 
 fn refresh_tray(app: &AppHandle) {
     if let (Some(tray), Ok(menu)) = (app.tray_by_id("main"), build_tray_menu(app)) {
         let _ = tray.set_menu(Some(menu));
-        let _ = tray.set_tooltip(Some(if is_demo(app) { "Bird Post (demo)" } else { "Bird Post" }));
+        let tip = if is_demo(app) { "My Mailbox (demo)" } else if is_locked(app) { "My Mailbox (locked)" } else { "My Mailbox" };
+        let _ = tray.set_tooltip(Some(tip));
     }
 }
 
 fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id("main")
-        .tooltip("Bird Post")
+        .tooltip("My Mailbox")
         .menu(&build_tray_menu(app)?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_main(app),
             "test" => send_test_bird(app),
+            "lock" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move { lock_mailbox(&app).await });
+            }
             "chirp" => {
-                let on = !store::load(app).chirp.unwrap_or(true);
-                store::update(app, |s| s.chirp = Some(on));
+                store::update(app, |s| {
+                    let on = !s.email.as_deref().map_or(true, |e| s.chirp_for(e));
+                    match s.active_mut() {
+                        Some(a) => a.chirp = Some(on),
+                        None => s.chirp = Some(on),
+                    }
+                });
                 refresh_tray(app);
+            }
+            id if id.starts_with("acct:") => {
+                let (app, email) = (app.clone(), id["acct:".len()..].to_string());
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = switch_to(&app, &email).await {
+                        diag!("could not switch: {e}");
+                    }
+                    show_main(&app);
+                });
             }
             "autostart" => {
                 let al = app.autolaunch();
-                let _ = if al.is_enabled().unwrap_or(false) { al.disable() } else { al.enable() };
+                let on = !al.is_enabled().unwrap_or(false);
+                let _ = if on { al.enable() } else { al.disable() };
+                store::update(app, |s| s.autostart_off = Some(!on));
                 refresh_tray(app);
             }
             "quit" => app.exit(0),
@@ -709,8 +1415,8 @@ fn create_tray(app: &AppHandle) -> tauri::Result<()> {
                 show_main(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+    if let Some(icon) = theme_icon(&theme(app)).or_else(|| app.default_window_icon().cloned()) {
+        builder = builder.icon(icon);
     }
     builder.build(app)?;
     Ok(())
@@ -735,13 +1441,16 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 
 fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("Bird Post")
+        .title("My Mailbox")
         .inner_size(1320.0, 840.0)
         .min_inner_size(980.0, 620.0)
         .decorations(false)
-        .shadow(true)
+        // The window is drawn as an envelope (see the page), so it's see-through around it
+        // and casts its own shadow.
+        .transparent(true)
+        .shadow(false)
         .visible(false)
-        .background_color(tauri::window::Color(239, 230, 211, 255))
+        .background_color(tauri::window::Color(0, 0, 0, 0))
         .additional_browser_args(BROWSER_ARGS)
         .on_navigation(is_app_url)
         .on_new_window(|url, _| {
@@ -751,9 +1460,14 @@ fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             NewWindowResponse::Deny
         })
         .build()?;
+    if let Some(icon) = theme_icon(&theme(app)) {
+        let _ = main.set_icon(icon);
+    }
+    set_window_corners(&main, store::load(app).rounded.unwrap_or(true));
     let handle = app.clone();
     main.on_window_event(move |event| {
         if let WindowEvent::Focused(true) = event {
+            touch_activity(&handle);
             // Opening the mailbox yourself counts as receiving the letters.
             let state = handle.state::<AppState>();
             let had = !state.pending.lock().unwrap().is_empty();
@@ -768,7 +1482,7 @@ fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 
 fn build_bird(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let mut builder = WebviewWindowBuilder::new(app, "bird", WebviewUrl::App("bird.html".into()))
-        .title("Bird Post courier")
+        .title("My Mailbox courier")
         .decorations(false)
         .transparent(true)
         .shadow(false)
@@ -792,6 +1506,46 @@ fn build_bird(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(bird)
 }
 
+/// Bird Post was renamed My Mailbox (and its app id with it): bring the old settings and mail
+/// copy along on first start.
+fn migrate_from_bird_post(app: &AppHandle) {
+    const OLD_ID: &str = "com.birdpost.mailbox";
+    let pairs = [app.path().app_config_dir(), app.path().app_local_data_dir()];
+    for new in pairs.into_iter().flatten() {
+        let Some(old) = new.parent().map(|p| p.join(OLD_ID)) else { continue };
+        if old.exists() && !new.join("settings.json").exists() && !new.join("mail").exists() {
+            let _ = std::fs::create_dir_all(&new);
+            for name in ["settings.json", "mail", "logs"] {
+                let (from, to) = (old.join(name), new.join(name));
+                if from.exists() && !to.exists() {
+                    let _ = std::fs::rename(&from, &to);
+                }
+            }
+        }
+    }
+}
+
+/// Opens a document attachment in the app Windows uses for it. Only document, picture and
+/// media types: never anything that could run as a program.
+#[tauri::command]
+async fn open_attachment(state: State<'_, AppState>, folder_id: String, uid: u32, index: usize) -> Res<()> {
+    let (name, bytes) = attachment_of(&state, &folder_id, uid, index).await?;
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    const SAFE: &[&str] = &[
+        "pdf", "doc", "docx", "odt", "rtf", "txt", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp",
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "mp3", "wav", "m4a", "ogg", "mp4", "mov", "webm",
+    ];
+    if !SAFE.contains(&ext.as_str()) {
+        return Err("For safety, only documents, pictures and media open straight from a letter. Save it first if you trust it.".into());
+    }
+    let safe: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+    let dir = std::env::temp_dir().join("My Mailbox attachments");
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let path = dir.join(safe);
+    std::fs::write(&path, bytes).map_err(err)?;
+    tauri_plugin_opener::open_path(&path, None::<&str>).map_err(err)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let start_hidden = args.iter().any(|a| a == "--hidden");
@@ -808,8 +1562,15 @@ fn main() {
         .manage(AppState::default())
         .setup(move |app| {
             let handle = app.handle().clone();
+            migrate_from_bird_post(&handle);
             if let Ok(dir) = handle.path().app_log_dir() {
                 diag::init(dir);
+            }
+            // The app lives in the tray and should always be there for the bird: start with
+            // Windows unless you've said otherwise.
+            // (Re-registered every start, so it always points at the installed copy.)
+            if !cfg!(debug_assertions) && store::load(&handle).autostart_off != Some(true) {
+                let _ = handle.autolaunch().enable();
             }
             // Start the mailbox before any page loads: creating a WebView2 window pumps
             // messages, so the first page can ask "am I signed in?" before setup finishes.
@@ -818,10 +1579,14 @@ fn main() {
             } else if let Some(account) = store::load_account(&handle) {
                 let _ = start_gmail(&handle, account);
             }
+            if !force_demo {
+                start_others(&handle);
+            }
             if !start_hidden {
                 build_main(&handle)?.show()?;
             }
             create_tray(&handle)?;
+            start_auto_lock(handle.clone());
             if force_demo {
                 // Show off the bird a few seconds after the demo starts.
                 let h = handle.clone();
@@ -836,16 +1601,26 @@ fn main() {
             app_state, sign_in, begin_demo, sign_out, folders, list, open, set_flag, move_letter,
             send_letter, pick_files, save_attachment, open_link, ui_log,
             get_settings, update_settings, change_password, reset_local_copy, show_mail_folder, test_bird,
-            bird_hitbox, bird_clicked, bird_ready, bird_shoo, bird_gone
+            bird_hitbox, bird_clicked, bird_ready, bird_shoo, bird_gone,
+            unlock, lock_now, set_lock, change_lock, remove_lock, forget_locked_copy, activity,
+            move_mail_folder, use_mail_folder, use_default_mail_folder, retry_storage,
+            attachment_bytes, attachment_html, open_attachment, switch_account
         ])
         .build(tauri::generate_context!())
-        .expect("error while starting Bird Post")
-        .run(|_, event| {
-            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+        .expect("error while starting My Mailbox")
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { api, code, .. } => {
                 // Closing windows shouldn't quit; only "Quit" in the tray (which passes a code) does.
                 if code.is_none() {
                     api.prevent_exit();
                 }
             }
+            tauri::RunEvent::Exit => {
+                // Leaving: make sure the sealed index on disk has everything.
+                if let Some(Backend::Gmail(m, _)) = app.state::<AppState>().backend.lock().unwrap().clone() {
+                    let _ = m.store.persist();
+                }
+            }
+            _ => {}
         });
 }

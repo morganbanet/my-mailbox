@@ -95,6 +95,7 @@ impl Demo {
             seen: d.seen,
             flagged: d.flagged,
             has_attachments: !d.attachments.is_empty(),
+            kept: true,
         }
     }
 
@@ -156,15 +157,16 @@ impl Demo {
                 .attachments
                 .iter()
                 .enumerate()
-                .map(|(index, (n, size, ct))| AttachmentInfo { index, filename: n.to_string(), size: *size, content_type: ct.to_string() })
+                .map(|(index, (n, size, ct))| AttachmentInfo { index, filename: n.to_string(), size: *size, content_type: ct.to_string(), risky: crate::model::is_risky_name(n) })
                 .collect(),
+            warnings: vec![],
         })
     }
 
     pub fn attachment(&mut self, uid: u32, index: usize) -> Result<(String, Vec<u8>), String> {
         let d = self.find(uid)?;
         let (name, _, _) = d.attachments.get(index).ok_or("Attachment not found.")?;
-        Ok((name.to_string(), b"This is a pretend attachment from the Bird Post demo.\n".to_vec()))
+        Ok((name.to_string(), b"This is a pretend attachment from the My Mailbox demo.\n".to_vec()))
     }
 
     pub fn set_flag(&mut self, uid: u32, flag: &str, on: bool) -> Result<(), String> {

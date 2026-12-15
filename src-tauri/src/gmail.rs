@@ -306,7 +306,8 @@ impl Gmail {
         } else {
             Mailbox::new(Some(name), self.account.email.parse()?)
         };
-        let mut b = Message::builder().from(me).subject(draft.subject.clone());
+        // No line breaks or disguising characters in the subject (no smuggled extra headers).
+        let mut b = Message::builder().from(me).subject(crate::model::clean(&draft.subject).replace(['\r', '\n'], " "));
         let mut any_to = false;
         for (kind, list) in [("to", &draft.to), ("cc", &draft.cc), ("bcc", &draft.bcc)] {
             for a in list.split([',', ';']).map(str::trim).filter(|a| !a.is_empty()) {

@@ -1,0 +1,248 @@
+/* =========================================================================================
+   Rustic: an old writing desk. Walnut and leather around the edges, toasted parchment
+   for the paper, oxblood ink, and real wax seals. Still creamy, just deeper and richer.
+   Everything is scoped to :root[data-theme="rustic"]; the café look stays the default.
+   ========================================================================================= */
+
+:root[data-theme="rustic"] {
+  --linen: #d8c39c;
+  --paper: #f3e6c9;
+  --paper-2: #e8d5ae;
+  --paper-edge: #cdb183;
+  --kraft: #6a3f26;
+  --kraft-2: #4e2c19;
+  --ink: #2e1d12;
+  --ink-soft: #5c3f2a;
+  --ink-faint: #8a6a4e;
+  --coffee: #5a2f18;
+  --latte: #b88a5a;
+  --wax: #8e2a1e;
+  --wax-dark: #561409;
+  --sage: #7d8a5a;
+  --airmail-red: #9a3328;
+  --airmail-blue: #34506e;
+
+  --seal: url("img/wax-seal.svg");
+  --walnut: linear-gradient(180deg, #3d2516 0%, #2c1a0f 100%);
+  /* toasted, uneven parchment: light in the middle, darker toward the edges */
+  --parchment: radial-gradient(ellipse at 50% 40%, #f7ebd0 0%, #efdfbd 55%, #e2c99c 100%);
+  --burnt-edge: inset 0 0 0 1px rgba(110,66,30,.18), inset 0 0 22px rgba(120,72,30,.22);
+  --shadow-paper: 0 1px 0 rgba(255,240,210,.35) inset, 0 1px 2px rgba(40,22,10,.25), 0 8px 18px -8px rgba(40,22,10,.55);
+  --shadow-lift: 0 2px 4px rgba(40,22,10,.25), 0 18px 32px -14px rgba(40,22,10,.7);
+}
+
+/* ---------------------------------------------------------------- the desk */
+
+:root[data-theme="rustic"] body {
+  background:
+    var(--grain), var(--fibers),
+    radial-gradient(ellipse at 50% 30%, rgba(255,240,205,.35) 0%, transparent 60%),
+    radial-gradient(ellipse at 50% 50%, #dcc59b 0%, #c9ab7a 65%, #a98657 100%);
+}
+:root[data-theme="rustic"] ::selection { background: rgba(142,42,30,.25); }
+:root[data-theme="rustic"] ::-webkit-scrollbar-thumb { background-color: rgba(78,44,25,.35); }
+:root[data-theme="rustic"] ::-webkit-scrollbar-thumb:hover { background-color: rgba(78,44,25,.55); }
+
+/* ---------------------------------------------------------------- title bar: walnut */
+
+:root[data-theme="rustic"] .titlebar {
+  background: var(--grain), var(--walnut);
+  border-bottom: 1px solid #1d1009;
+  box-shadow: 0 1px 0 rgba(255,220,170,.08) inset, 0 3px 8px -2px rgba(30,15,6,.5);
+  position: relative; z-index: 2;
+}
+:root[data-theme="rustic"] .brand-name { color: #f0dfbd; }
+:root[data-theme="rustic"] .brand-tag { color: #e0907a; }
+:root[data-theme="rustic"] .search {
+  background: var(--grain), linear-gradient(180deg, #ecdcba, #f5e8cc);
+  box-shadow: inset 0 1px 3px rgba(40,22,10,.35), 0 0 0 1px rgba(0,0,0,.25);
+}
+:root[data-theme="rustic"] .search input { color: var(--ink); }
+:root[data-theme="rustic"] .win-btn svg { stroke: #d9c3a0; }
+:root[data-theme="rustic"] .win-btn:hover { background: rgba(255,230,190,.1); }
+:root[data-theme="rustic"] .win-close:hover { background: var(--wax); }
+
+/* ---------------------------------------------------------------- sidebar: tooled leather */
+
+:root[data-theme="rustic"] .menu-card {
+  background:
+    var(--grain),
+    radial-gradient(ellipse at 30% 0%, rgba(255,210,160,.12) 0%, transparent 55%),
+    linear-gradient(170deg, #74452a 0%, var(--kraft) 45%, var(--kraft-2) 100%);
+  box-shadow: 0 1px 0 rgba(255,210,160,.18) inset, 0 0 0 1px rgba(30,15,6,.4), 0 16px 30px -14px rgba(30,15,6,.75);
+  color: #f1e2c4;
+}
+:root[data-theme="rustic"] .menu-card::after { border-color: rgba(240,214,170,.35); }   /* cream stitching */
+:root[data-theme="rustic"] .menu-title { color: #f1e2c4; }
+:root[data-theme="rustic"] .menu-title::before,
+:root[data-theme="rustic"] .menu-title::after { color: rgba(240,214,170,.55); }
+:root[data-theme="rustic"] .folder { color: #ecdcbc; }
+:root[data-theme="rustic"] .folder svg { stroke: #e2c99c; }
+:root[data-theme="rustic"] .folder .dots { border-bottom-color: rgba(240,214,170,.28); }
+:root[data-theme="rustic"] .folder:hover { background: rgba(255,230,190,.08); }
+:root[data-theme="rustic"] .folder.active {
+  background: var(--grain), linear-gradient(180deg, #f3e6c9, #e6d1a8);
+  color: var(--ink); box-shadow: 0 1px 3px rgba(20,10,4,.45);
+}
+:root[data-theme="rustic"] .folder.active svg { stroke: var(--coffee); }
+:root[data-theme="rustic"] .folder.active .dots { border-bottom-color: rgba(78,44,25,.35); }
+/* unread counts pressed into little wax seals */
+:root[data-theme="rustic"] .folder .count:not(.zero) {
+  min-width: 26px; padding: 3px 6px 2px; border-radius: calc(12px * var(--round)); text-align: center;
+  background: radial-gradient(circle at 35% 30%, #c4503f 0%, var(--wax) 50%, var(--wax-dark) 100%);
+  color: #f6dccb; font-size: 12px; box-shadow: inset 0 -1px 2px rgba(0,0,0,.3), 0 1px 1px rgba(0,0,0,.3);
+}
+:root[data-theme="rustic"] .folder .count.zero { color: rgba(240,214,170,.4); }
+:root[data-theme="rustic"] .menu-extra { border-top-color: rgba(240,214,170,.22); }
+:root[data-theme="rustic"] .menu-foot { border-top-color: rgba(240,214,170,.25); color: #e2cfae; }
+:root[data-theme="rustic"] .sync-line { color: #e2cfae; }
+:root[data-theme="rustic"] .cup-ring { opacity: .35; filter: invert(1) sepia(1); }
+
+:root[data-theme="rustic"] .write-btn {
+  background: var(--grain), var(--parchment);
+  box-shadow: var(--burnt-edge), 0 6px 14px -6px rgba(20,10,4,.7);
+  color: var(--coffee);
+}
+:root[data-theme="rustic"] .write-icon {
+  width: 34px; height: 34px; margin: -3px -2px -3px -4px;
+  background: var(--seal) center / contain no-repeat; box-shadow: none;
+  filter: drop-shadow(0 1px 1px rgba(0,0,0,.35));
+}
+:root[data-theme="rustic"] .write-icon svg { stroke: #f3d3c3; width: 15px; height: 15px; }
+
+/* ---------------------------------------------------------------- envelopes: aged, flapped, sealed */
+
+:root[data-theme="rustic"] .stack-head h2,
+:root[data-theme="rustic"] .settings-head h2 { color: #3e200f; }
+:root[data-theme="rustic"] .stack-head p,
+:root[data-theme="rustic"] .settings-head p { color: #5c3f2a; }
+
+:root[data-theme="rustic"] .envelope,
+:root[data-theme="rustic"] .envelope:nth-child(3n+2),
+:root[data-theme="rustic"] .envelope:nth-child(5n+4) {
+  background: var(--grain), var(--fibers), var(--parchment);
+  box-shadow: var(--burnt-edge), var(--shadow-paper);
+  overflow: visible;
+}
+:root[data-theme="rustic"] .envelope:nth-child(3n+2) { background: var(--grain), var(--fibers), radial-gradient(ellipse at 45% 35%, #f4e5c4 0%, #e9d4a9 60%, #dbbf8c 100%); }
+:root[data-theme="rustic"] .envelope:nth-child(5n+4) { background: var(--grain), var(--fibers), radial-gradient(ellipse at 55% 45%, #f1e2c2 0%, #e4cda1 60%, #d4b583 100%); }
+/* the back flap of the envelope, folded down over the top */
+:root[data-theme="rustic"] .envelope::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: calc(3px * var(--round));
+  background:
+    linear-gradient(to bottom right, transparent calc(50% - .8px), rgba(110,66,30,.22) 50%, transparent calc(50% + .8px)) left top / 50% 62% no-repeat,
+    linear-gradient(to bottom left, transparent calc(50% - .8px), rgba(110,66,30,.22) 50%, transparent calc(50% + .8px)) right top / 50% 62% no-repeat;
+  opacity: .9;
+}
+:root[data-theme="rustic"] .envelope.selected { box-shadow: var(--burnt-edge), var(--shadow-lift), 0 0 0 1.5px rgba(142,42,30,.55); }
+:root[data-theme="rustic"] .envelope.airmail {
+  border-image: repeating-linear-gradient(45deg, var(--airmail-red) 0 9px, #f1e3c2 9px 14px, var(--airmail-blue) 14px 23px, #f1e3c2 23px 28px) 5;
+}
+:root[data-theme="rustic"] .env-from { color: #2a170b; }
+:root[data-theme="rustic"] .env-subject { color: #5c3f2a; }
+:root[data-theme="rustic"] .envelope.unread .env-subject { color: #2e1d12; }
+:root[data-theme="rustic"] .env-meta { color: #8a6a4e; }
+:root[data-theme="rustic"] .stamp { background: #f6ecd6; }
+:root[data-theme="rustic"] .stamp-inner { filter: sepia(.35) saturate(.85) brightness(.92); }
+:root[data-theme="rustic"] .postmark { border-color: rgba(46,29,18,.5); color: rgba(46,29,18,.6); }
+
+/* unopened letters: a proper pressed wax seal, set at a slant */
+:root[data-theme="rustic"] .wax-dot {
+  left: -12px; width: 30px; height: 30px; margin-top: -15px; border-radius: 0;
+  background: var(--seal) center / contain no-repeat; box-shadow: none;
+  filter: drop-shadow(0 2px 1.5px rgba(30,12,4,.45));
+  transform: rotate(-14deg);
+}
+:root[data-theme="rustic"] .envelope:nth-child(2n) .wax-dot { transform: rotate(9deg); }
+:root[data-theme="rustic"] .envelope:nth-child(3n) .wax-dot { transform: rotate(-31deg); }
+:root[data-theme="rustic"] .wax-dot::after { display: none; }
+
+:root[data-theme="rustic"] .stack-empty,
+:root[data-theme="rustic"] .loading-note,
+:root[data-theme="rustic"] .desk-empty { color: #6e5038; }
+
+/* ---------------------------------------------------------------- the letter */
+
+:root[data-theme="rustic"] .sheet {
+  background:
+    linear-gradient(180deg, transparent 33.1%, rgba(110,66,30,.09) 33.3%, rgba(255,245,220,.35) 33.6%, transparent 34%),
+    linear-gradient(180deg, transparent 66.4%, rgba(110,66,30,.09) 66.6%, rgba(255,245,220,.35) 66.9%, transparent 67.3%),
+    var(--grain), var(--fibers), var(--parchment);
+  box-shadow: inset 0 0 40px rgba(120,72,30,.22), inset 0 0 0 1px rgba(110,66,30,.15), 0 1px 2px rgba(40,22,10,.25), 0 24px 44px -22px rgba(40,22,10,.75);
+}
+:root[data-theme="rustic"] .sheet::before { background: linear-gradient(135deg, transparent 50%, rgba(110,66,30,.12) 50%, rgba(255,240,210,.55) 62%, #dcc292 100%); }
+/* the writer's seal, pressed at the foot of every letter */
+:root[data-theme="rustic"] .sheet::after {
+  content: ""; position: absolute; left: 50%; bottom: -22px; width: 54px; height: 54px; margin-left: -27px;
+  background: var(--seal) center / contain no-repeat;
+  filter: drop-shadow(0 3px 2px rgba(30,12,4,.45));
+  transform: rotate(-8deg);
+}
+:root[data-theme="rustic"] .letter-view { padding-bottom: 30px; }
+:root[data-theme="rustic"] .sheet-subject { color: #2a170b; }
+:root[data-theme="rustic"] .sheet-head { color: var(--ink-soft); border-bottom-color: rgba(110,66,30,.25); }
+:root[data-theme="rustic"] .sheet-postmark { border-color: rgba(142,42,30,.5); color: rgba(142,42,30,.7); }
+:root[data-theme="rustic"] .letter-text { color: #2e1d12; }
+:root[data-theme="rustic"] .ink-stamp { color: #4e2c19; }
+:root[data-theme="rustic"] .ink-stamp:hover { background: rgba(255,240,210,.45); }
+:root[data-theme="rustic"] .ink-stamp.red { color: var(--wax); }
+:root[data-theme="rustic"] .tag { background: var(--grain), linear-gradient(180deg, #c9a070, #b38656); }
+:root[data-theme="rustic"] .tag::before { background: #efe0c0; }
+:root[data-theme="rustic"] .tag b { color: #2a170b; }
+:root[data-theme="rustic"] .tag span { color: #4e2c19; }
+:root[data-theme="rustic"] .images-note { border-color: rgba(110,66,30,.4); }
+
+/* ---------------------------------------------------------------- writing: iron-gall ink on laid paper */
+
+:root[data-theme="rustic"] .compose-backdrop { background: rgba(30,15,6,.45); }
+:root[data-theme="rustic"] .stationery {
+  background:
+    linear-gradient(90deg, transparent 46px, rgba(142,42,30,.35) 46px, rgba(142,42,30,.35) 47.5px, transparent 47.5px),
+    var(--grain), var(--fibers), var(--parchment);
+  box-shadow: inset 0 0 36px rgba(120,72,30,.2), 0 30px 60px -20px rgba(20,10,4,.75), 0 2px 4px rgba(20,10,4,.3);
+}
+:root[data-theme="rustic"] textarea.lined {
+  color: #2b1a10; /* iron-gall ink, not blue */
+  background: repeating-linear-gradient(180deg, transparent 0 31px, rgba(110,66,30,.2) 31px 32px);
+}
+:root[data-theme="rustic"] textarea.lined::placeholder { color: rgba(43,26,16,.35); }
+:root[data-theme="rustic"] .enclosure { background: rgba(184,138,90,.35); }
+
+/* the send button presses a real seal */
+:root[data-theme="rustic"] .seal-btn { background: var(--grain), var(--walnut); color: #f3e2c2; }
+:root[data-theme="rustic"] .seal {
+  width: 32px; height: 32px; margin: -3px 0 -3px -4px; border-radius: 0;
+  background: var(--seal) center / contain no-repeat; box-shadow: none;
+  filter: drop-shadow(0 1px 1px rgba(0,0,0,.4));
+}
+:root[data-theme="rustic"] .seal::after { display: none; }
+
+/* ---------------------------------------------------------------- welcome, settings, toasts */
+
+:root[data-theme="rustic"] .paper,
+:root[data-theme="rustic"] .settings-card,
+:root[data-theme="rustic"] .toast {
+  background: var(--grain), var(--fibers), var(--parchment);
+  box-shadow: inset 0 0 30px rgba(120,72,30,.2), inset 0 0 0 1px rgba(110,66,30,.15), 0 1px 2px rgba(40,22,10,.25), 0 18px 34px -20px rgba(40,22,10,.75);
+}
+/* the welcome card is held shut with a seal rather than tape */
+:root[data-theme="rustic"] .welcome-card::before {
+  top: -24px; width: 58px; height: 58px; margin-left: -29px;
+  background: var(--seal) center / contain no-repeat; opacity: 1; transform: rotate(-10deg);
+  filter: drop-shadow(0 3px 2px rgba(30,12,4,.45));
+}
+:root[data-theme="rustic"] .welcome h1 { color: #3e200f; }
+:root[data-theme="rustic"] .field input { border-bottom-color: rgba(110,66,30,.4); }
+:root[data-theme="rustic"] .settings-card h3 { color: #2a170b; display: flex; align-items: center; gap: 10px; }
+:root[data-theme="rustic"] .settings-card h3::before {
+  content: ""; width: 24px; height: 24px; flex: none;
+  background: var(--seal) center / contain no-repeat; filter: drop-shadow(0 1px 1px rgba(30,12,4,.4));
+}
+:root[data-theme="rustic"] .settings-card select { border-bottom-color: rgba(110,66,30,.45); }
+:root[data-theme="rustic"] .check input { background: #f7ecd4; border-color: rgba(78,44,25,.55); }
+:root[data-theme="rustic"] .storage-bar { background: rgba(78,44,25,.18); }
+:root[data-theme="rustic"] .storage-bar span { background: linear-gradient(90deg, #7a2418, var(--wax), #b4503e); }
+:root[data-theme="rustic"] .link-btn { color: #5a2f18; text-decoration-color: rgba(90,47,24,.4); }
+:root[data-theme="rustic"] .menu-card .link-btn { color: #ecdcbc; }
+:root[data-theme="rustic"] .toast { color: #2e1d12; }
+:root[data-theme="rustic"] .toast.error { color: var(--wax); }

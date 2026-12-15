@@ -1,8 +1,8 @@
 {
-  "name": "bird-post",
+  "name": "my-mailbox",
   "version": "0.1.0",
   "private": true,
-  "description": "A cozy, café-themed Gmail client where a little bird delivers your mail.",
+  "description": "A cozy Gmail client where a little bird delivers your mail.",
   "scripts": {
     "dev": "tauri dev",
     "demo": "tauri dev -- -- --demo",
