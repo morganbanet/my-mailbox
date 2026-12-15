@@ -36,7 +36,8 @@ export function mockApi() {
     list: async (f, page, q) => {
       await delay(120);
       const items = inFolder(f).filter((l) => !q || `${l.subject} ${l.from.name}`.toLowerCase().includes(q.toLowerCase()));
-      return { messages: items.map(summary), total: items.length, page: 0, pageSize: 40 };
+      const size = Number(new URLSearchParams(location.search).get('pagesize')) || 40;
+      return { messages: items.slice(page * size, page * size + size).map(summary), total: items.length, page, pageSize: size };
     },
     open: async (f, uid) => {
       const l = letters.find((x) => x.uid === uid);

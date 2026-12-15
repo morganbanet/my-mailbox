@@ -360,7 +360,6 @@
 :root[data-theme="fantasy"] .ctx-item:hover, :root[data-theme="fantasy"] .ctx-item:focus-visible { background: rgba(124,15,16,.13); }
 :root[data-theme="fantasy"] .ctx-sep { background: rgba(70,32,8,.3); }
 :root[data-theme="fantasy"] .env-meta .kept.here { color: #3f5a2a; }
-:root[data-theme="fantasy"] .env-meta .kept.here.pinned { color: var(--wax); }
 
 :root[data-theme="fantasy"] .paper-btn {
   font-variant: small-caps; letter-spacing: .04em; border-radius: 2px; border-color: #4a3b2c;
@@ -374,3 +373,7 @@
 }
 :root[data-theme="fantasy"] .ask-card h3 { font-variant: small-caps; letter-spacing: .03em; }
 :root[data-theme="fantasy"] .ask-backdrop { background: rgba(8, 5, 3, .5); }
+
+:root[data-theme="fantasy"] .pager-btn { border-radius: 2px; background: linear-gradient(#efe0bd, #d9c393); border-color: #4a3b2c; color: #2a1d12; }
+:root[data-theme="fantasy"] .pager-range { color: #efe0bd; }
+:root[data-theme="fantasy"] .pager-page, :root[data-theme="fantasy"] .pager-input { color: #c9b48a; }

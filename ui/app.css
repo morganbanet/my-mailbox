@@ -939,11 +939,9 @@ input::-ms-reveal, input::-ms-clear { display: none; }
 /* ---------------------------------------------------------------- saved on this PC: a small icon */
 .env-meta .kept.here { padding: 0; border: 0; background: none; color: var(--sage); }
 .env-meta .kept.here svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linejoin: round; }
-.env-meta .kept.here.pinned { color: var(--wax); }
 .kept-note.here svg, .kept-note svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .kept-note .link-btn { margin-left: 4px; font: inherit; }
 :root[data-theme="rustic"] .env-meta .kept.here { background: none; border: 0; color: #3d6b42; }
-:root[data-theme="rustic"] .env-meta .kept.here.pinned { color: var(--wax); }
 
 /* ---------------------------------------------------------------- the title-bar courier: a faint pale outline so
    dark couriers still read on the dark bar, without a badge drawing the eye */
@@ -1052,3 +1050,28 @@ input::-ms-reveal, input::-ms-clear { display: none; }
 /* an open dropdown sits above the cards after its own */
 .settings-card:has(.pick.open) { z-index: 20; }
 .field.lock-when { margin-bottom: 2px; }
+
+
+/* ---------------------------------------------------------------- pages of letters */
+.pager { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 0 2px; }
+.pager-btn {
+  width: 30px; height: 28px; border-radius: 5px; cursor: pointer;
+  font: 600 17px/1 var(--serif); color: var(--ink-soft);
+  border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+  background: linear-gradient(var(--paper), var(--paper-2));
+  box-shadow: 0 1px 2px rgba(60,40,20,.12);
+}
+.pager-btn:hover:not(:disabled) { color: var(--wax); border-color: color-mix(in srgb, var(--wax) 50%, transparent); }
+.pager-btn:disabled { opacity: .35; cursor: default; box-shadow: none; }
+.pager-btn:focus-visible { outline: 2px solid var(--wax); outline-offset: 1px; }
+.pager-where { display: flex; flex-direction: column; align-items: center; min-width: 150px; margin: 0 6px; line-height: 1.15; }
+.pager-range { font: 600 13px var(--serif); color: var(--ink); }
+.pager-page { font: 11.5px var(--type); color: var(--ink-faint); letter-spacing: .02em; }
+.pager-input {
+  width: 3.2em; padding: 0 2px; text-align: center; font: inherit; color: var(--ink);
+  background: transparent; border: 0; border-bottom: 1px dashed color-mix(in srgb, var(--ink) 35%, transparent);
+}
+.pager-input:focus { outline: none; border-bottom: 1px solid var(--wax); }
+
+/* starred letters: the striped envelope, and a small star by the date */
+.env-meta svg.env-star { fill: #c8962e; stroke: #8a6418; stroke-width: 1.2; stroke-linejoin: round; }

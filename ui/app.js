@@ -435,18 +435,19 @@ function switchFolder(id) {
 
 const OUTGOING = new Set(['sent', 'drafts']);
 const PC_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="11.5" rx="1.8"/><path d="M9 20 H15 M12 16 V20"/></svg>';
-const PC_KEPT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="11.5" rx="1.8"/><path d="M9 20 H15 M12 16 V20"/><path d="M8.5 10.2 L11 12.6 L15.6 8"/></svg>';
+// "always kept": the same screen, with a pin through it
+const PC_KEPT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="11.5" rx="1.8"/><path d="M9 20 H15 M12 16 V20"/><circle cx="12" cy="8.6" r="2.3" fill="currentColor"/><path d="M12 10.9 V13.6"/></svg>';
 const NO_COURIER_PIC = '<svg viewBox="0 0 64 50" width="64" height="50" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity=".75"><rect x="12" y="13" width="40" height="27" rx="2.5"/><path d="M13 15 L32 29 L51 15"/></g><circle cx="32" cy="29" r="4.2" fill="#a8352a"/></svg>';
 const CLOUD_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5 H17.5 a4 4 0 0 0 .4 -8 a6 6 0 0 0 -11.6 1.4 A3.4 3.4 0 0 0 7 18.5 Z"/></svg>';
 
-async function loadList({ reset = false, more = false, quiet = false } = {}) {
+async function loadList({ reset = false, page = 0, quiet = false } = {}) {
   const token = ++state.listToken;
   if (reset) {
     state.page = 0;
     state.messages = [];
     if (!quiet) $('#envelopes').innerHTML = '<p class="loading-note">Sorting the post…</p>';
   }
-  const page = more ? state.page + 1 : 0;
+  const turning = page !== state.page;
   state.loadingList = true;
   try {
     const res = await api.list(state.folderId, page, state.query);
@@ -455,10 +456,11 @@ async function loadList({ reset = false, more = false, quiet = false } = {}) {
     state.total = res.total;
     state.pageSize = res.pageSize;
     state.copying = !!res.copying;
-    state.messages = more ? [...state.messages, ...res.messages] : res.messages;
+    state.messages = res.messages;
     // A quiet refresh (the copy filling in) shouldn't replay the dealing animation.
     $('#envelopes').classList.toggle('quiet', quiet && !reset);
     renderList();
+    if (turning) $('#envelopes').scrollTop = 0;
   } catch (err) {
     if (token !== state.listToken) return;
     $('#envelopes').innerHTML = `<p class="stack-empty">${esc(err.message)}</p>`;
@@ -474,13 +476,14 @@ function folderName(id) {
 function renderList() {
   const title = state.query ? `“${state.query}”` : folderName(state.folderId);
   $('#folder-title').textContent = title;
-  const unread = state.messages.filter((m) => !m.seen).length;
+  // the whole folder's count, not just this page's
+  const unread = state.folders.find((f) => f.id === state.folderId)?.unread ?? state.messages.filter((m) => !m.seen).length;
   $('#folder-sub').textContent = state.query
     ? `${state.total} ${state.total === 1 ? 'letter' : 'letters'} found in ${folderName(state.folderId)}`
     : state.total === 0
       ? (state.copying ? 'On its way from Gmail…' : 'Nothing here yet')
       : unread
-        ? `${unread} still sealed, ${state.total} in all`
+        ? `${unread.toLocaleString()} still sealed, ${state.total.toLocaleString()} in all`
         : `${state.total} ${state.total === 1 ? 'letter' : 'letters'}, all opened`;
 
   const box = $('#envelopes');
@@ -492,8 +495,48 @@ function renderList() {
     const outgoing = OUTGOING.has(state.folderId);
     box.innerHTML = state.messages.map((m, i) => envelopeHTML(m, outgoing, i)).join('');
   }
-  const more = (state.page + 1) * state.pageSize < state.total;
-  $('#stack-foot').innerHTML = more ? '<button class="link-btn" id="older-btn">Older letters…</button>' : '';
+  renderPager();
+}
+
+// "Letters 41–80 of 8,371" with page buttons, under the stack
+function renderPager() {
+  const foot = $('#stack-foot');
+  const pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+  if (pages <= 1) {
+    foot.innerHTML = '';
+    return;
+  }
+  const p = state.page;
+  const first = p * state.pageSize + 1;
+  const last = Math.min(state.total, (p + 1) * state.pageSize);
+  const btn = (to, label, title, off) =>
+    `<button class="pager-btn" type="button" data-page="${to}" title="${title}" aria-label="${title}" ${off ? 'disabled' : ''}>${label}</button>`;
+  foot.innerHTML = `
+    <nav class="pager" aria-label="Pages of letters">
+      ${btn(0, '«', 'Newest letters', p === 0)}
+      ${btn(p - 1, '‹', 'Newer letters', p === 0)}
+      <span class="pager-where">
+        <span class="pager-range">${first.toLocaleString()}–${last.toLocaleString()} of ${state.total.toLocaleString()}</span>
+        <span class="pager-page">page <input class="pager-input" type="text" inputmode="numeric" value="${p + 1}" aria-label="Page number"> of ${pages.toLocaleString()}</span>
+      </span>
+      ${btn(p + 1, '›', 'Older letters', p >= pages - 1)}
+      ${btn(pages - 1, '»', 'Oldest letters', p >= pages - 1)}
+    </nav>`;
+}
+
+function goToPage(n) {
+  const pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+  const page = Math.max(0, Math.min(pages - 1, n));
+  if (page !== state.page) loadList({ page });
+  else renderPager();
+}
+
+// "your 1 year setting", for tooltips
+function keepPeriodText() {
+  const d = Number(state.settings?.keepDays ?? 365);
+  if (!d) return 'your keep setting';
+  const label = d % 365 === 0 ? `${d / 365} year${d === 365 ? '' : 's'}` : d % 30 === 0 ? `${d / 30} month${d === 30 ? '' : 's'}` : `${d} days`;
+  return `your ${label} setting`;
 }
 
 function envelopeHTML(m, outgoing, i) {
@@ -511,9 +554,10 @@ function envelopeHTML(m, outgoing, i) {
         <span>${esc(listDate(m.date))}</span>
         ${state.account?.demo ? '' : m.kept
           ? (m.pinned
-            ? `<span class="kept here pinned" title="Kept on this PC by you: it stays whatever its age">${PC_KEPT_ICON}</span>`
-            : `<span class="kept here" title="Saved on this PC">${PC_ICON}</span>`)
+            ? `<span class="kept here pinned" title="Always kept on this PC: you chose to keep it, so it stays whatever its age">${PC_KEPT_ICON}</span>`
+            : `<span class="kept here" title="Saved on this PC (it's within ${keepPeriodText()})">${PC_ICON}</span>`)
           : `<span class="kept away" title="Not saved on this computer: only its envelope is listed here, and opening it fetches it from Gmail">${CLOUD_ICON}Gmail only</span>`}
+        ${m.flagged ? '<svg class="env-star" viewBox="0 0 24 24" aria-label="Starred"><path d="M12 3.2 L14.6 8.8 L20.7 9.4 L16.1 13.5 L17.5 19.6 L12 16.5 L6.5 19.6 L7.9 13.5 L3.3 9.4 L9.4 8.8 Z"/></svg>' : ''}
         ${m.hasAttachments ? '<svg viewBox="0 0 24 24" aria-label="Has attachments"><path d="M8 12.5 L14 6.5 a3 3 0 0 1 4.2 4.2 L10.5 18.4 a5 5 0 0 1 -7 -7 L11 3.9"/></svg>' : ''}
       </div>
       <div class="env-post" aria-hidden="true">
@@ -528,10 +572,16 @@ $('#envelopes').addEventListener('click', (e) => {
   if (env) openLetter(Number(env.dataset.uid));
 });
 $('#stack-foot').addEventListener('click', (e) => {
-  if (e.target.id === 'older-btn') {
-    e.target.textContent = 'Fetching older letters…';
-    loadList({ more: true });
-  }
+  const b = e.target.closest('.pager-btn');
+  if (b && !b.disabled) goToPage(Number(b.dataset.page));
+});
+$('#stack-foot').addEventListener('keydown', (e) => {
+  if (!e.target.classList.contains('pager-input')) return;
+  if (e.key === 'Enter') { e.preventDefault(); goToPage(Number(e.target.value.replace(/[^0-9]/g, '')) - 1); }
+  else if (e.key === 'Escape') { e.target.value = String(state.page + 1); e.target.blur(); }
+});
+$('#stack-foot').addEventListener('focusout', (e) => {
+  if (e.target.classList.contains('pager-input')) e.target.value = String(state.page + 1);
 });
 
 // search
@@ -624,13 +674,13 @@ function renderLetter() {
       <button class="ink-stamp" data-act="reply" title="Reply (R)">${stampIcon('reply')}Reply</button>
       <button class="ink-stamp" data-act="replyAll" title="Reply to everyone (A)">${stampIcon('replyAll')}Reply all</button>
       <button class="ink-stamp" data-act="forward" title="Forward (F)">${stampIcon('forward')}Forward</button>
-      <button class="ink-stamp ${l.flagged ? 'on' : ''}" data-act="star" title="Send by airmail / star (S)">${stampIcon('star')}${l.flagged ? 'Airmail' : 'Star'}</button>
+      <button class="ink-stamp ${l.flagged ? 'on' : ''}" data-act="star" title="${l.flagged ? 'Starred. Click to unstar (S)' : 'Star this letter (S)'}">${stampIcon('star')}${l.flagged ? 'Starred' : 'Star'}</button>
       ${state.folderId === 'inbox' ? `<button class="ink-stamp" data-act="archive" title="File it away (E)">${stampIcon('archive')}File away</button>` : ''}
       ${inTrash || state.folderId === 'spam'
         ? `<button class="ink-stamp" data-act="restore" title="Back to the inbox">${stampIcon('inbox')}Back to inbox</button>`
         : `<button class="ink-stamp red" data-act="trash" title="Into the bin (Delete)">${stampIcon('trash')}Bin</button>`}
       <button class="ink-stamp" data-act="unread" title="Reseal (U)">${stampIcon('unread')}Reseal</button>
-      ${kept === null ? '' : `<button class="ink-stamp ${pinned ? 'on' : ''}" data-act="keep" title="${pinned ? 'Kept on this PC whatever its age. Click to hand it back to your keep setting' : 'Keep a copy on this PC, even when it’s older than your keep setting'}">${stampIcon('keep')}${pinned ? 'Kept here' : 'Keep on PC'}</button>`}
+      ${kept === null ? '' : `<button class="ink-stamp ${pinned ? 'on' : ''}" data-act="keep" title="${pinned ? 'Always kept on this PC whatever its age. Click to hand it back to your keep setting' : 'Always keep this letter on this PC, even once it’s older than your keep setting'}">${stampIcon('keep')}${pinned ? 'Always kept' : 'Always keep'}</button>`}
     </div>
     <div class="sheet">
       <div class="sheet-postmark" aria-hidden="true">MY MAILBOX<br>${d.getDate()} ${MONTHS[d.getMonth()].toUpperCase()} ${d.getFullYear()}<br>${hm(d)}</div>
@@ -643,8 +693,8 @@ function renderLetter() {
         <dt>Sent</dt><dd>${esc(longDate(l.date))}</dd>
       </dl>
       ${kept === null ? '' : kept
-        ? (pinned ? `<div class="kept-note here">${PC_KEPT_ICON}Kept on this PC by you: your keep setting won’t clear it</div>` : '')
-        : `<div class="kept-note">${CLOUD_ICON}Not saved on this PC: read from Gmail just now (it’s older than your keep setting, or still being copied). <button class="link-btn small" data-act="keep">Keep it here</button></div>`}
+        ? (pinned ? `<div class="kept-note here">${PC_KEPT_ICON}Always kept on this PC: your keep setting won’t clear it</div>` : '')
+        : `<div class="kept-note">${CLOUD_ICON}Not saved on this PC: read from Gmail just now (it’s older than your keep setting, or still being copied). <button class="link-btn small" data-act="keep">Always keep it here</button></div>`}
       ${l.warnings?.length ? `<div class="warnings" role="note">${l.warnings.map((w) => `<p>${esc(w)}</p>`).join('')}</div>` : ''}
       ${hasRemote && !state.showImages ? `<div class="images-note">Pictures from the sender are tucked away, so they can’t tell you opened this. <button class="link-btn small" data-act="images">Show them</button></div>` : ''}
       <div class="letter-body" data-part="0"></div>
@@ -849,7 +899,7 @@ async function doAction(act) {
         if (m) m.flagged = on;
         renderList();
         renderLetter();
-        return toast(on ? 'Sent by airmail (starred)' : 'Back to regular post');
+        return toast(on ? 'Starred' : 'Unstarred');
       }
       case 'keep': {
         const m = state.messages.find((m) => m.uid === uid);
@@ -866,7 +916,7 @@ async function doAction(act) {
         }
         renderList();
         renderLetter();
-        return toast(on ? 'Kept on this PC: it stays even when it’s older than your keep setting' : 'Back to your keep setting');
+        return toast(on ? 'Always kept on this PC: it stays even once it’s older than your keep setting' : 'Back to your keep setting');
       }
       case 'unread': {
         sfx.seal();
@@ -1151,7 +1201,7 @@ api.on('mail:changed', () => {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
     loadFolders();
-    if (state.page === 0) loadList({ quiet: true });
+    loadList({ page: state.page, quiet: true });
   }, 300);
 });
 
@@ -1541,7 +1591,7 @@ function letterMenu(uid) {
     '-',
     { label: m.flagged ? 'Unstar' : 'Star', keys: 'S', run: act('star') },
     m.seen && { label: 'Reseal (mark unread)', keys: 'U', run: act('unread') },
-    !state.account?.demo && { label: m.pinned ? 'Stop keeping on this PC' : 'Keep on this PC', run: act('keep') },
+    !state.account?.demo && { label: m.pinned ? 'Stop always keeping on this PC' : 'Always keep on this PC', run: act('keep') },
     '-',
     state.folderId === 'inbox' && { label: 'File away', keys: 'E', run: act('archive') },
     inTrash || state.folderId === 'spam'
