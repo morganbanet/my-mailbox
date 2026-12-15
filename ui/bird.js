@@ -270,9 +270,29 @@ function roar() {
 // behaviours
 // ------------------------------------------------------------------------------------------
 
-function deliver(p) {
+let sizeWait = null; // a letter held back until the window knows its size
+
+function deliver(p, sized = false) {
   if (bird.mode === 'leaving') {
     queued = p;
+    return;
+  }
+  if (!sized && (innerWidth < 300 || innerHeight < 200)) {
+    // Just shown: on Linux the page learns the window's size a moment after the letter arrives.
+    // Planning the flight before then sends the bird to a spot off the top-left of the screen.
+    const first = !sizeWait;
+    sizeWait = p;
+    if (first) {
+      const t0 = performance.now();
+      const again = () => {
+        if ((innerWidth >= 300 && innerHeight >= 200) || performance.now() - t0 > 3000) {
+          const q = sizeWait;
+          sizeWait = null;
+          deliver(q, true);
+        } else setTimeout(again, 30);
+      };
+      setTimeout(again, 30);
+    }
     return;
   }
   payload = p;

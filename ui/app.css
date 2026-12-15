@@ -242,9 +242,17 @@ input, textarea { font: inherit; color: inherit; }
 
 .menu-foot { position: relative; z-index: 1; margin-top: auto; padding-top: 14px; border-top: 1.5px dashed rgba(74,51,38,.25); font-size: 13px; color: #4a3326; }
 .status { display: flex; align-items: center; gap: 8px; font: 18px/1.1 var(--hand); }
-.status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--sage); box-shadow: 0 0 0 3px rgba(111,127,92,.25); animation: breathe 2.6s ease-in-out infinite; }
-.status.offline .status-dot { background: #a08a72; box-shadow: none; animation: none; }
-@keyframes breathe { 50% { box-shadow: 0 0 0 6px rgba(111,127,92,.08); } }
+.status-dot { position: relative; width: 9px; height: 9px; border-radius: 50%; background: var(--sage); }
+/* The breathing ring: its own layer that grows and fades. (Animating the dot's box-shadow instead
+   made WebKit on Linux repaint on the CPU every frame: most of a core, and laggy scrolling.) */
+.status-dot::after {
+  content: ""; position: absolute; inset: -3px; border-radius: 50%;
+  box-shadow: 0 0 0 3px rgba(111,127,92,.25) inset; background: transparent;
+  animation: breathe 2.6s ease-in-out infinite; will-change: transform, opacity;
+}
+.status.offline .status-dot { background: #a08a72; }
+.status.offline .status-dot::after { display: none; }
+@keyframes breathe { 50% { transform: scale(1.4); opacity: .32; } }
 .account { margin-top: 6px; font-family: var(--type); font-size: 12.5px; word-break: break-all; opacity: .85; }
 .cup-ring { /* a coffee cup was set down here */
   position: absolute; width: 150px; height: 150px; right: -52px; bottom: 120px; border-radius: 50%;

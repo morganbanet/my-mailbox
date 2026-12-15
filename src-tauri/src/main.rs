@@ -1905,6 +1905,13 @@ fn build_bird(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     // (Linux: done when it's first shown instead, see above.)
     #[cfg(not(target_os = "linux"))]
     let _ = bird.set_ignore_cursor_events(true);
+    // Ubuntu's dock hides itself when an ordinary window overlaps it, and the courier's window
+    // covers the whole screen. Marked as a notification, the dock pays it no mind.
+    #[cfg(target_os = "linux")]
+    if let Ok(w) = bird.gtk_window() {
+        use gtk::prelude::GtkWindowExt;
+        w.set_type_hint(gtk::gdk::WindowTypeHint::Notification);
+    }
     Ok(bird)
 }
 
@@ -1951,14 +1958,13 @@ async fn open_attachment(state: State<'_, AppState>, folder_id: String, uid: u32
 fn main() {
     // Ubuntu: the courier flies in a see-through, click-through window placed over the desktop,
     // which Wayland doesn't allow apps to do, so use X11 (XWayland, always there on Ubuntu).
-    // And some graphics drivers show WebKit windows blank unless DMA-BUF rendering is off.
+    // (DMA-BUF rendering is left on: turning it off puts all drawing on the CPU, which made
+    // scrolling crawl at 7 frames a second on an Intel laptop. If a graphics driver shows the
+    // window blank, start it with WEBKIT_DISABLE_DMABUF_RENDERER=1.)
     #[cfg(target_os = "linux")]
     {
         if std::env::var_os("GDK_BACKEND").is_none() {
             std::env::set_var("GDK_BACKEND", "x11");
-        }
-        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
         }
     }
     let args: Vec<String> = std::env::args().collect();
