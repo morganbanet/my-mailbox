@@ -199,6 +199,8 @@ impl LocalStore {
             }
         };
         db.execute_batch(SCHEMA)?;
+        // Letters you chose to keep whatever their age (added after the first release).
+        let _ = db.execute("ALTER TABLE messages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0", []);
         let store = Self { dir, db: Mutex::new(db), key, saved: AtomicU64::new(saved), last_save: Mutex::new(std::time::Instant::now()) };
         if saved == u64::MAX {
             store.persist()?;
@@ -482,6 +484,7 @@ impl LocalStore {
             flagged: r.get("flagged")?,
             has_attachments: r.get("has_attach")?,
             kept: r.get("body")?,
+            pinned: r.get("pinned").unwrap_or(false),
         })
     }
 
@@ -636,7 +639,7 @@ impl LocalStore {
     pub fn prune_bodies(&self, cutoff: i64) -> Result<usize> {
         let old: Vec<u64> = {
             let db = self.db.lock().unwrap();
-            let mut stmt = db.prepare("SELECT msgid FROM messages WHERE body = 1 AND date < ?1")?;
+            let mut stmt = db.prepare("SELECT msgid FROM messages WHERE body = 1 AND pinned = 0 AND date < ?1")?;
             let rows = stmt.query_map([cutoff], |r| r.get::<_, i64>(0))?;
             rows.filter_map(|r| r.ok()).map(|m| m as u64).collect()
         };
@@ -644,8 +647,18 @@ impl LocalStore {
             let _ = std::fs::remove_file(self.body_file(*msgid));
         }
         let db = self.db.lock().unwrap();
-        db.execute("UPDATE messages SET body = 0 WHERE body = 1 AND date < ?1", [cutoff])?;
+        db.execute("UPDATE messages SET body = 0 WHERE body = 1 AND pinned = 0 AND date < ?1", [cutoff])?;
         Ok(old.len())
+    }
+
+    /// Keep this letter whole whatever its age (or hand it back to the keep setting).
+    pub fn set_pinned(&self, msgid: u64, on: bool) -> Result<()> {
+        {
+            let db = self.db.lock().unwrap();
+            db.execute("UPDATE messages SET pinned = ?2 WHERE msgid = ?1", params![id(msgid), on])?;
+        }
+        self.persist_soon();
+        Ok(())
     }
 
     /// (kept, wanted) whole letters within the keep window, for progress.

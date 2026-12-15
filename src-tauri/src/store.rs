@@ -57,7 +57,7 @@ pub struct Settings {
     /// "cafe" or "rustic".
     pub theme: Option<String>,
     pub rounded: Option<bool>,
-    /// "robin", "eagle" or "dragon".
+    /// "robin", "eagle", "dragon", or "none" (no new-mail notification at all).
     pub courier: Option<String>,
     /// "left" or "right".
     pub fly_from: Option<String>,

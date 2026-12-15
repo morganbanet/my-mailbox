@@ -30,6 +30,9 @@ pub struct Summary {
     /// The whole letter is kept on this computer (not just its summary).
     #[serde(default)]
     pub kept: bool,
+    /// You chose to keep it here, so the keep setting never clears it.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -118,6 +121,7 @@ pub fn summary_from_header(uid: u32, header: &[u8], seen: bool, flagged: bool, f
         flagged,
         has_attachments,
         kept: false,
+        pinned: false,
     }
 }
 

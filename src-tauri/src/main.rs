@@ -366,6 +366,10 @@ fn on_new_mail(app: &AppHandle, account: Option<String>, messages: Vec<Summary>,
     } else {
         let _ = app.emit_to("main", "accounts:changed", ());
     }
+    // No courier chosen: the lists and counts update, and that's all. Nothing pops up.
+    if !test && store::load(app).courier.as_deref() == Some("none") {
+        return;
+    }
     // If you're already looking at that mailbox, the bird doesn't need to fly in.
     if !test && for_open {
         if let Some(w) = main_window(app) {
@@ -678,8 +682,15 @@ fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: SettingsPa
         if let Some(t) = pick(&patch.theme, &["cafe", "rustic", "fantasy"]) {
             s.theme = Some(t);
         }
-        if let Some(c) = pick(&patch.courier, &["robin", "eagle", "dragon"]) {
+        if let Some(c) = pick(&patch.courier, &["robin", "eagle", "dragon", "none"]) {
             s.courier = Some(c);
+        }
+        if patch.courier.as_deref() == Some("none") {
+            // send away a bird that's already waiting, and forget what it carried
+            state.pending.lock().unwrap().clear();
+            if let Some(b) = app.get_webview_window("bird") {
+                let _ = b.close();
+            }
         }
         if let Some(f) = pick(&patch.fly_from, &["left", "right"]) {
             s.fly_from = Some(f);
@@ -988,18 +999,41 @@ fn restart_after_move(app: &AppHandle) -> Res<()> {
 }
 
 /// Moves the copy (letters, index and lock) to a folder you choose, such as an external drive.
+/// If that folder already holds this mailbox's letters (say, a drive from another computer), it
+/// switches to those instead.
 #[tauri::command]
 async fn move_mail_folder(app: AppHandle) -> Res<Option<String>> {
     let Some(root) = pick_folder(&app, "Where should your letters be kept?").await? else { return Ok(None) };
-    let root = root.join("My Mailbox");
+    // Picking the "My Mailbox" folder itself is fine too.
+    let root = if root.file_name().is_some_and(|n| n == "My Mailbox") { root } else { root.join("My Mailbox") };
+    move_copy_to(&app, root).await.map(Some)
+}
+
+/// Moves the copy back to the app's own folder on this PC.
+#[tauri::command]
+async fn move_mail_home(app: AppHandle) -> Res<String> {
+    let root = default_mail_root(&app).ok_or("No folder for the mail copy.")?;
+    move_copy_to(&app, root).await
+}
+
+async fn move_copy_to(app: &AppHandle, root: PathBuf) -> Res<String> {
+    let app = app.clone();
     let email = store::load(&app).email.ok_or("Not signed in.")?;
     let old = mail_dir(&app, &email).ok_or("No mail folder.")?;
     let new = root.join(safe_name(&email));
+    let shown = root.to_string_lossy().to_string();
     if new == old {
-        return Ok(Some(root.to_string_lossy().to_string()));
+        return Ok(format!("Your letters are already kept in {shown}"));
     }
+    let is_default = default_mail_root(&app).is_some_and(|d| d == root);
     if local::has_copy(&new) {
-        return Err(format!("There is already a copy of {email} in {}. Use “Open a copy from another folder” to switch to it.", new.display()));
+        // Letters for this address are already there: use them (the copy here stays where it was).
+        stop_backend_and_wait(&app).await;
+        store::update(&app, |s| s.mail_root = if is_default { None } else { Some(shown.clone()) });
+        *app.state::<AppState>().key.lock().unwrap() = None;
+        diag!("switched to the mail copy already in the chosen folder");
+        let _ = restart_after_move(&app);
+        return Ok(format!("Found your letters already in {shown}, so they're used from there now"));
     }
     stop_backend_and_wait(&app).await;
     let (o, n) = (old.clone(), new.clone());
@@ -1020,11 +1054,169 @@ async fn move_mail_folder(app: AppHandle) -> Res<Option<String>> {
         let _ = restart_after_move(&app);
         return Err(format!("Could not move the letters: {e}"));
     }
-    let is_default = default_mail_root(&app).is_some_and(|d| d == root);
-    store::update(&app, |s| s.mail_root = if is_default { None } else { Some(root.to_string_lossy().to_string()) });
+    store::update(&app, |s| s.mail_root = if is_default { None } else { Some(shown.clone()) });
     diag!("mail copy moved");
     let _ = restart_after_move(&app);
-    Ok(Some(root.to_string_lossy().to_string()))
+    Ok(format!("Your letters now live in {shown}"))
+}
+
+// ------------------------------------------------------------------------------------------
+// Backups: the whole copy in one .zip file
+// ------------------------------------------------------------------------------------------
+
+const BACKUP_MANIFEST: &str = "my-mailbox-backup.json";
+
+fn zip_dir(dir: &std::path::Path, prefix: &str, zip: &mut zip::ZipWriter<std::fs::File>) -> anyhow::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = format!("{prefix}/{}", entry.file_name().to_string_lossy());
+        if entry.file_type()?.is_dir() {
+            zip_dir(&entry.path(), &name, zip)?;
+        } else {
+            let len = entry.metadata()?.len();
+            // Sealed letters don't squeeze; plain ones do.
+            let method = if name.ends_with(".eml") || name.ends_with(".db") { zip::CompressionMethod::Deflated } else { zip::CompressionMethod::Stored };
+            let opts = zip::write::SimpleFileOptions::default().compression_method(method).large_file(len > u32::MAX as u64);
+            zip.start_file(name, opts)?;
+            std::io::copy(&mut std::fs::File::open(entry.path())?, zip)?;
+        }
+    }
+    Ok(())
+}
+
+/// Saves the whole copy of the open mailbox (letters, index and password lock) as one file.
+#[tauri::command]
+async fn export_backup(app: AppHandle) -> Res<Option<String>> {
+    let email = store::load(&app).email.ok_or("Not signed in.")?;
+    let dir = mail_dir(&app, &email).ok_or("No mail folder.")?;
+    if !local::has_copy(&dir) {
+        return Err("There are no letters on this computer to back up yet.".into());
+    }
+    let file_name = format!("My Mailbox backup - {} - {}.zip", safe_name(&email), chrono::Local::now().format("%Y-%m-%d"));
+    let mut dialog = app.dialog().file().set_title("Save the backup").set_file_name(&file_name).add_filter("My Mailbox backup", &["zip"]);
+    if let Ok(docs) = app.path().document_dir() {
+        dialog = dialog.set_directory(docs);
+    }
+    let target = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file()).await.map_err(err)?;
+    let Some(target) = target.and_then(|f| f.into_path().ok()) else { return Ok(None) };
+    // Pause the copying so every file is whole and still while it's packed.
+    stop_backend_and_wait(&app).await;
+    let (t, d, address) = (target.clone(), dir.clone(), email.clone());
+    let packed = blocking(move || {
+        let part = t.with_extension("zip.part");
+        let result = (|| -> anyhow::Result<()> {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&part)?);
+            zip.start_file(BACKUP_MANIFEST, zip::write::SimpleFileOptions::default())?;
+            let manifest = json!({ "address": address, "folder": safe_name(&address), "made": chrono::Local::now().to_rfc3339(), "app": "My Mailbox" });
+            std::io::Write::write_all(&mut zip, manifest.to_string().as_bytes())?;
+            zip_dir(&d, &safe_name(&address), &mut zip)?;
+            zip.finish()?;
+            std::fs::rename(&part, &t)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        result
+    })
+    .await;
+    let _ = restart_after_move(&app);
+    packed.map_err(|e| format!("Could not make the backup: {e}"))?;
+    diag!("backup saved");
+    let _ = tauri_plugin_opener::reveal_item_in_dir(&target);
+    Ok(Some(target.to_string_lossy().to_string()))
+}
+
+fn read_manifest(path: &std::path::Path) -> Result<(String, String), String> {
+    let bad = || "That file isn’t a My Mailbox backup.".to_string();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(err)?).map_err(|_| bad())?;
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name(BACKUP_MANIFEST).map_err(|_| bad())?, &mut text).map_err(|_| bad())?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| bad())?;
+    let address = v["address"].as_str().ok_or_else(bad)?.to_string();
+    let made = v["made"].as_str().unwrap_or("").to_string();
+    Ok((address, made))
+}
+
+/// Lets you pick a backup file and says what's in it, before anything is changed.
+#[tauri::command]
+async fn pick_backup(app: AppHandle) -> Res<Option<serde_json::Value>> {
+    let mut dialog = app.dialog().file().set_title("Choose a My Mailbox backup").add_filter("My Mailbox backup", &["zip"]);
+    if let Ok(docs) = app.path().document_dir() {
+        dialog = dialog.set_directory(docs);
+    }
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_file()).await.map_err(err)?;
+    let Some(path) = picked.and_then(|f| f.into_path().ok()) else { return Ok(None) };
+    let (address, made) = read_manifest(&path)?;
+    let settings = store::load(&app);
+    let active = settings.email.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(&address));
+    let known = settings.accounts.iter().any(|a| a.email.eq_ignore_ascii_case(&address));
+    let exists = mail_dir(&app, &address).is_some_and(|d| local::has_copy(&d));
+    Ok(Some(json!({ "path": path.to_string_lossy(), "address": address, "made": made, "active": active, "known": known, "exists": exists })))
+}
+
+/// Puts the letters from a backup in place of the copy on this computer.
+#[tauri::command]
+async fn import_backup(app: AppHandle, path: String) -> Res<String> {
+    let path = PathBuf::from(path);
+    let (address, _) = read_manifest(&path)?;
+    let folder = safe_name(&address);
+    let target = mail_dir(&app, &address).ok_or("No folder for the mail copy.")?;
+    let active = store::load(&app).email.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(&address));
+    if active {
+        stop_backend_and_wait(&app).await;
+    }
+    let (p, t, f) = (path.clone(), target.clone(), folder.clone());
+    let restored = blocking(move || {
+        let staging = t.with_extension("restoring");
+        let _ = std::fs::remove_dir_all(&staging);
+        let result = (|| -> anyhow::Result<()> {
+            let mut zip = zip::ZipArchive::new(std::fs::File::open(&p)?)?;
+            for i in 0..zip.len() {
+                let mut entry = zip.by_index(i)?;
+                // Only this mailbox's own files, and never anywhere outside its folder.
+                let Some(rel) = entry.enclosed_name() else { continue };
+                let Ok(inner) = rel.strip_prefix(&f) else { continue };
+                let out = staging.join(inner);
+                if entry.is_dir() {
+                    std::fs::create_dir_all(&out)?;
+                    continue;
+                }
+                if let Some(parent) = out.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::io::copy(&mut entry, &mut std::fs::File::create(&out)?)?;
+            }
+            if !local::has_copy(&staging) {
+                anyhow::bail!("the backup has no letters in it");
+            }
+            // Swap it in; the old copy is only removed once the new one is in place.
+            let old = t.with_extension("replaced");
+            let _ = std::fs::remove_dir_all(&old);
+            if t.exists() {
+                std::fs::rename(&t, &old)?;
+            }
+            if let Err(e) = std::fs::rename(&staging, &t) {
+                let _ = std::fs::rename(&old, &t);
+                return Err(e.into());
+            }
+            let _ = std::fs::remove_dir_all(&old);
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&staging);
+        }
+        result
+    })
+    .await;
+    if active {
+        // The backup may be sealed with a different password: ask for it afresh.
+        *app.state::<AppState>().key.lock().unwrap() = None;
+        let _ = restart_after_move(&app);
+    }
+    restored.map_err(|e| format!("Could not restore the backup: {e}"))?;
+    diag!("backup restored");
+    Ok(address)
 }
 
 /// Points the app at a copy that already exists, say on a drive brought from another computer.
@@ -1141,6 +1333,49 @@ async fn open(state: State<'_, AppState>, folder_id: String, uid: u32) -> Res<Le
         Backend::Gmail(m, _) => m.open(&folder_id, uid).await.map_err(|e| format!("{e:#}")),
         Backend::Demo(d) => d.lock().unwrap().open(&folder_id, uid),
     }
+}
+
+#[tauri::command]
+async fn keep_letter(state: State<'_, AppState>, folder_id: String, uid: u32, on: bool) -> Res<()> {
+    match backend(&state)? {
+        Backend::Gmail(m, _) => m.keep(&folder_id, uid, on).await.map_err(|e| format!("{e:#}")),
+        Backend::Demo(_) => Err("The demo post box isn't kept on this computer.".into()),
+    }
+}
+
+/// Text on the Windows clipboard, for Paste in the right-click menu (reading it from the page
+/// would make WebView2 ask permission every time).
+#[tauri::command]
+fn clipboard_text() -> Res<String> {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard};
+        use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+        use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+        if IsClipboardFormatAvailable(CF_UNICODETEXT as u32) == 0 {
+            return Ok(String::new());
+        }
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Err("The clipboard is busy; try again.".into());
+        }
+        let mut text = String::new();
+        let h = GetClipboardData(CF_UNICODETEXT as u32);
+        if !h.is_null() {
+            let p = GlobalLock(h) as *const u16;
+            if !p.is_null() {
+                let mut len = 0;
+                while *p.add(len) != 0 {
+                    len += 1;
+                }
+                text = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
+                GlobalUnlock(h);
+            }
+        }
+        CloseClipboard();
+        Ok(text)
+    }
+    #[cfg(not(windows))]
+    Ok(String::new())
 }
 
 #[tauri::command]
@@ -1598,12 +1833,13 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            app_state, sign_in, begin_demo, sign_out, folders, list, open, set_flag, move_letter,
+            app_state, sign_in, begin_demo, sign_out, folders, list, open, set_flag, move_letter, keep_letter, clipboard_text,
             send_letter, pick_files, save_attachment, open_link, ui_log,
             get_settings, update_settings, change_password, reset_local_copy, show_mail_folder, test_bird,
             bird_hitbox, bird_clicked, bird_ready, bird_shoo, bird_gone,
             unlock, lock_now, set_lock, change_lock, remove_lock, forget_locked_copy, activity,
-            move_mail_folder, use_mail_folder, use_default_mail_folder, retry_storage,
+            move_mail_folder, move_mail_home, use_mail_folder, use_default_mail_folder, retry_storage,
+            export_backup, pick_backup, import_backup,
             attachment_bytes, attachment_html, open_attachment, switch_account
         ])
         .build(tauri::generate_context!())

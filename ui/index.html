@@ -16,6 +16,7 @@
   <!-- the window is drawn as a sheet of envelope paper with torn edges -->
   <div class="env-frame" aria-hidden="true" data-tauri-drag-region>
     <div class="env-back"></div>
+    <div class="env-embers"></div>
   </div>
   <!-- rough, hand-torn paper edges for the envelope -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -299,29 +300,39 @@
         <div class="settings-card">
           <h3>Letters on this computer <small class="for-account"></small></h3>
           <p class="settings-note">Like a real post box, My Mailbox keeps your mail here, so letters open at once and you can read them without the internet. Gmail stays the original.</p>
-          <label class="field"><span>Keep whole letters from the last</span>
+          <label class="field"><span>How far back to save letters</span>
             <select id="set-keep">
-              <option value="30">month</option>
+              <option value="30">1 month</option>
+              <option value="60">2 months</option>
               <option value="90">3 months</option>
-              <option value="365">year</option>
-              <option value="1825">5 years</option>
-              <option value="0">forever (everything)</option>
+              <option value="180">6 months</option>
+              <option value="365">1 year</option>
+              <option value="730">2 years</option>
+              <option value="0">Forever</option>
             </select>
           </label>
-          <p class="settings-note small">Older letters stay in your lists and are fetched from Gmail when you open them. Signing out removes the copy.</p>
+          <p class="settings-note small">Letters from that period are downloaded to this PC automatically, new ones included. Older letters stay in your lists and are fetched from Gmail when you open them. Signing out removes the copy.</p>
           <div class="storage">
             <div class="storage-bar"><span id="set-bar"></span></div>
             <p id="set-storage-text"></p>
           </div>
           <dl class="settings-facts"><dt>Kept in</dt><dd id="set-folder" class="path"></dd></dl>
-          <div class="settings-row wrap">
-            <button class="link-btn small" id="set-show-folder" type="button">Show the folder</button>
-            <button class="link-btn small" id="set-move-folder" type="button">Move it somewhere else…</button>
-            <button class="link-btn small" id="set-use-folder" type="button">Open a copy from another folder…</button>
-            <button class="link-btn small" id="set-default-folder" type="button" hidden>Back to the usual place</button>
-            <button class="link-btn small" id="set-reset" type="button">Copy everything afresh</button>
+          <div class="storage-actions">
+            <div class="storage-group">
+              <span class="storage-label">Storage folder</span>
+              <button class="paper-btn" id="set-move-folder" type="button">Change folder…</button>
+              <button class="link-btn small" id="set-show-folder" type="button">Show the folder</button>
+              <button class="link-btn small" id="set-default-folder" type="button" hidden>Move back to this PC</button>
+            </div>
+            <p class="settings-note small">Pick any folder, on this PC or on an external drive. Your letters move there.</p>
+            <div class="storage-group">
+              <span class="storage-label">Backup</span>
+              <button class="paper-btn" id="set-export" type="button">Export a backup…</button>
+              <button class="paper-btn" id="set-import" type="button">Import a backup…</button>
+            </div>
+            <p class="settings-note small">A backup is one .zip file with all your saved letters. If you set a password, the backup stays locked with it. Import it on another PC to bring your letters along.</p>
           </div>
-          <p class="settings-note small">Keep it on an external drive and you can carry your letters to another computer: install My Mailbox there and point it at the same folder.</p>
+          <p class="settings-note small trouble">Letters look wrong or missing? <button class="link-btn small" id="set-reset" type="button">Download everything again from Gmail</button></p>
         </div>
 
         <div class="settings-card">
@@ -339,6 +350,10 @@
               <span class="courier-pic" data-courier="dragon" aria-hidden="true"></span>
               <b>Dragon</b><small>Bat wings, horns and a growl</small>
             </button>
+            <button type="button" class="choice" data-value="none" role="radio">
+              <span class="courier-pic" data-courier="none" aria-hidden="true"></span>
+              <b>None</b><small>No notification at all</small>
+            </button>
           </div>
           <div class="seg-field">
             <span>Flies in from the</span>
@@ -353,9 +368,10 @@
             </div>
             <span>of the taskbar</span>
           </div>
-          <label class="check"><input type="checkbox" id="set-chirp"><span>Call out when a letter arrives <small class="for-account"></small></span></label>
+          <label class="check courier-only"><input type="checkbox" id="set-chirp"><span>Call out when a letter arrives <small class="for-account"></small></span></label>
           <label class="check"><input type="checkbox" id="set-autostart"><span>Start My Mailbox with Windows, so the bird can always find you</span></label>
-          <div class="settings-row"><button class="link-btn small" id="set-test-bird" type="button">Send a test bird</button></div>
+          <div class="settings-row courier-only"><button class="link-btn small" id="set-test-bird" type="button">Send a test bird</button></div>
+          <p class="settings-note small no-courier-note" hidden>New mail still arrives and the counts update; nothing pops up or makes a sound.</p>
         </div>
       </div>
     </section>

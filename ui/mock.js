@@ -18,7 +18,7 @@ const letters = [
     html: '<table style="border:1px solid #333;background-color:#ffffcc;width:100%"><tr><td style="font-family:Arial,sans-serif;font-size:10pt;color:#000;padding:4px">External email: if the sender or content looks suspicious, please click the Report Message icon, or forward it to report-phishing</td></tr></table><div dir="ltr">Perfect, see you at 9 then! I will bring the book.<br><br>J</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, Dec 7, 2026 at 12:13 PM You &lt;<a href="mailto:you@example.com">you@example.com</a>&gt; wrote:<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><div>Saturday works. The window seat sounds lovely.<br><br>Can you bring the book you mentioned?</div><br><div id="appendonsend"></div><hr style="display:inline-block;width:98%"><div id="divRplyFwdMsg" dir="ltr"><font face="Calibri, sans-serif" style="font-size:11pt" color="#000000"><b>From:</b> Juniper Hale &lt;juniper@example.com&gt;<br><b>Sent:</b> 06 December 2026 11:49<br><b>To:</b> You &lt;you@example.com&gt;<br><b>Subject:</b> Saturday plans</font><div>&nbsp;</div></div><div>Hi! Are you free on Saturday morning? The café on Alder Street reopened.<br><br>Juniper</div></blockquote></div>' },
 ];
 
-const summary = (l) => ({ uid: l.uid, from: l.from, to: [me], subject: l.subject, date: ago(l.at), seen: l.seen, flagged: l.flagged, hasAttachments: !!l.attachments?.length, kept: l.at < 4000 });
+const summary = (l) => ({ uid: l.uid, from: l.from, to: [me], subject: l.subject, date: ago(l.at), seen: l.seen, flagged: l.flagged, hasAttachments: !!l.attachments?.length, kept: !!l.pinned || l.at < 4000, pinned: !!l.pinned });
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function mockApi() {
@@ -43,6 +43,8 @@ export function mockApi() {
       l.seen = true;
       return { uid, folderId: f, from: l.from, to: [me], cc: [], replyTo: [], subject: l.subject, date: ago(l.at), html: l.html || null, text: l.text || '', messageId: `<m${uid}@example.com>`, references: [], flagged: l.flagged, attachments: (l.attachments || []).map((a) => ({ risky: false, ...a })), warnings: l.warnings || [] };
     },
+    keepLetter: async (f, uid, on) => { const l = letters.find((x) => x.uid === uid); l.pinned = on; if (on) l.kept = true; },
+    clipboardText: async () => navigator.clipboard.readText().catch(() => ''),
     setFlag: async (f, uid, flag, on) => { const l = letters.find((x) => x.uid === uid); if (flag === 'seen') l.seen = on; else l.flagged = on; },
     move: async (f, uid, target) => { letters.find((x) => x.uid === uid).folder = target === 'archive' ? 'all' : target; },
     send: async () => { await delay(700); },
@@ -60,7 +62,10 @@ export function mockApi() {
     testBird: async () => {},
     unlock: async (p) => { await delay(400); if (p !== 'letters') throw new Error('That isn’t the password.'); },
     lockNow: async () => {}, setLock: async () => { await delay(800); }, changeLock: async () => {}, removeLock: async () => {}, forgetLockedCopy: async () => {},
-    activity: async () => {}, moveMailFolder: async () => null, useMailFolder: async () => null, useDefaultMailFolder: async () => {}, retryStorage: async () => {},
+    activity: async () => {}, moveMailFolder: async () => null, moveMailHome: async () => 'Your letters now live on this PC',
+    exportBackup: async () => 'C:\\Users\\you\\Documents\\My Mailbox backup - you@example.com - 2026-12-15.zip',
+    pickBackup: async () => ({ path: 'C:\\backup.zip', address: activeEmail, made: '2026-12-01T10:00:00Z', active: true, known: true, exists: true }),
+    importBackup: async () => activeEmail, useMailFolder: async () => null, useDefaultMailFolder: async () => {}, retryStorage: async () => {},
     attachmentBytes: async () => { const c = document.createElement('canvas'); c.width = 640; c.height = 400; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 400); gr.addColorStop(0, '#f6c27a'); gr.addColorStop(1, '#5b7fa6'); g.fillStyle = gr; g.fillRect(0, 0, 640, 400); return await new Promise((r) => c.toBlob((b) => b.arrayBuffer().then(r))); },
     attachmentHtml: async () => '<article class="doc"><h1>Brew guide</h1><p>Grind <strong>medium-fine</strong>, 15 g to 250 ml.</p><ul><li>Bloom 30 s</li><li>Pour slowly</li></ul><table><tr><td>Water</td><td>94 °C</td></tr></table></article>',
     openAttachment: async () => {},

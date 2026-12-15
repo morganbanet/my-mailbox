@@ -1,6 +1,6 @@
 // My Mailbox: the mail window.
 import { courierSVG } from './bird-art.js';
-import { playSend } from './send.js';
+import { playSend, warmSend } from './send.js';
 import { splitThread } from './thread.js';
 import * as sfx from './sound.js';
 
@@ -34,6 +34,8 @@ async function makeApi() {
     list: (folderId, page, query) => call('list', { folderId, page, query }),
     open: (folderId, uid) => call('open', { folderId, uid }),
     setFlag: (folderId, uid, flag, on) => call('set_flag', { folderId, uid, flag, on }),
+    keepLetter: (folderId, uid, on) => call('keep_letter', { folderId, uid, on }),
+    clipboardText: () => call('clipboard_text'),
     move: (folderId, uid, target) => call('move_letter', { folderId, uid, target }),
     send: (draft) => call('send_letter', { draft }),
     pickFiles: () => call('pick_files'),
@@ -53,6 +55,10 @@ async function makeApi() {
     forgetLockedCopy: () => call('forget_locked_copy'),
     activity: () => call('activity'),
     moveMailFolder: () => call('move_mail_folder'),
+    moveMailHome: () => call('move_mail_home'),
+    exportBackup: () => call('export_backup'),
+    pickBackup: () => call('pick_backup'),
+    importBackup: (path) => call('import_backup', { path }),
     useMailFolder: () => call('use_mail_folder'),
     useDefaultMailFolder: () => call('use_default_mail_folder'),
     retryStorage: () => call('retry_storage'),
@@ -185,6 +191,7 @@ const STAMP_ICONS = {
   forward: '<path d="M14 7 L20 12 L14 17"/><path d="M20 12 H10 C6 12 4 14.5 4 18.5"/>',
   star: ICONS.starred,
   archive: '<rect x="3.5" y="4.5" width="17" height="4.5" rx="1"/><path d="M5 9 V19.5 H19 V9"/><path d="M10 13 H14"/>',
+  keep: '<rect x="3" y="4.5" width="18" height="11.5" rx="1.8"/><path d="M9 20 H15 M12 16 V20"/><path d="M12 7.5 V12.5 M9.6 10.2 L12 12.6 L14.4 10.2"/>',
   trash: ICONS.trash,
   unread: '<rect x="3.5" y="6" width="17" height="12" rx="1.5"/><path d="M3.5 7 L12 13 L20.5 7"/>',
   inbox: ICONS.inbox,
@@ -425,6 +432,9 @@ function switchFolder(id) {
 // ------------------------------------------------------------------------------------------
 
 const OUTGOING = new Set(['sent', 'drafts']);
+const PC_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="11.5" rx="1.8"/><path d="M9 20 H15 M12 16 V20"/></svg>';
+const PC_KEPT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="11.5" rx="1.8"/><path d="M9 20 H15 M12 16 V20"/><path d="M8.5 10.2 L11 12.6 L15.6 8"/></svg>';
+const NO_COURIER_PIC = '<svg viewBox="0 0 64 50" width="64" height="50" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity=".75"><rect x="12" y="13" width="40" height="27" rx="2.5"/><path d="M13 15 L32 29 L51 15"/></g><circle cx="32" cy="29" r="4.2" fill="#a8352a"/></svg>';
 const CLOUD_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5 H17.5 a4 4 0 0 0 .4 -8 a6 6 0 0 0 -11.6 1.4 A3.4 3.4 0 0 0 7 18.5 Z"/></svg>';
 
 async function loadList({ reset = false, more = false, quiet = false } = {}) {
@@ -498,7 +508,9 @@ function envelopeHTML(m, outgoing, i) {
       <div class="env-meta">
         <span>${esc(listDate(m.date))}</span>
         ${state.account?.demo ? '' : m.kept
-          ? ''
+          ? (m.pinned
+            ? `<span class="kept here pinned" title="Kept on this PC by you: it stays whatever its age">${PC_KEPT_ICON}</span>`
+            : `<span class="kept here" title="Saved on this PC">${PC_ICON}</span>`)
           : `<span class="kept away" title="Not saved on this computer: only its envelope is listed here, and opening it fetches it from Gmail">${CLOUD_ICON}Gmail only</span>`}
         ${m.hasAttachments ? '<svg viewBox="0 0 24 24" aria-label="Has attachments"><path d="M8 12.5 L14 6.5 a3 3 0 0 1 4.2 4.2 L10.5 18.4 a5 5 0 0 1 -7 -7 L11 3.9"/></svg>' : ''}
       </div>
@@ -601,7 +613,9 @@ function renderLetter() {
   const parts = splitThread(l);
   const main = parts[0] || { text: l.text };
   const earlier = parts.slice(1);
-  const kept = state.account?.demo ? null : (state.messages.find((m) => m.uid === l.uid)?.kept ?? null);
+  const summary = state.messages.find((m) => m.uid === l.uid);
+  const kept = state.account?.demo ? null : (summary?.kept ?? null);
+  const pinned = !!summary?.pinned;
 
   view.innerHTML = `
     <div class="stamps-row">
@@ -614,6 +628,7 @@ function renderLetter() {
         ? `<button class="ink-stamp" data-act="restore" title="Back to the inbox">${stampIcon('inbox')}Back to inbox</button>`
         : `<button class="ink-stamp red" data-act="trash" title="Into the bin (Delete)">${stampIcon('trash')}Bin</button>`}
       <button class="ink-stamp" data-act="unread" title="Reseal (U)">${stampIcon('unread')}Reseal</button>
+      ${kept === null ? '' : `<button class="ink-stamp ${pinned ? 'on' : ''}" data-act="keep" title="${pinned ? 'Kept on this PC whatever its age. Click to hand it back to your keep setting' : 'Keep a copy on this PC, even when it’s older than your keep setting'}">${stampIcon('keep')}${pinned ? 'Kept here' : 'Keep on PC'}</button>`}
     </div>
     <div class="sheet">
       <div class="sheet-postmark" aria-hidden="true">MY MAILBOX<br>${d.getDate()} ${MONTHS[d.getMonth()].toUpperCase()} ${d.getFullYear()}<br>${hm(d)}</div>
@@ -626,8 +641,8 @@ function renderLetter() {
         <dt>Sent</dt><dd>${esc(longDate(l.date))}</dd>
       </dl>
       ${kept === null ? '' : kept
-        ? ''
-        : `<div class="kept-note">${CLOUD_ICON}Not saved on this PC: read from Gmail just now (it’s older than your keep setting, or still being copied)</div>`}
+        ? (pinned ? `<div class="kept-note here">${PC_KEPT_ICON}Kept on this PC by you: your keep setting won’t clear it</div>` : '')
+        : `<div class="kept-note">${CLOUD_ICON}Not saved on this PC: read from Gmail just now (it’s older than your keep setting, or still being copied). <button class="link-btn small" data-act="keep">Keep it here</button></div>`}
       ${l.warnings?.length ? `<div class="warnings" role="note">${l.warnings.map((w) => `<p>${esc(w)}</p>`).join('')}</div>` : ''}
       ${hasRemote && !state.showImages ? `<div class="images-note">Pictures from the sender are tucked away, so they can’t tell you opened this. <button class="link-btn small" data-act="images">Show them</button></div>` : ''}
       <div class="letter-body" data-part="0"></div>
@@ -717,6 +732,7 @@ function htmlFrame(html, showImages) {
     };
     themeFrame(frame);
     markNotices(doc);
+    frameContextMenu(frame, doc);
     fit();
     if (doc.body) new ResizeObserver(fit).observe(doc.body);
     doc.querySelectorAll('img').forEach((img) => img.addEventListener('load', fit));
@@ -833,6 +849,23 @@ async function doAction(act) {
         renderLetter();
         return toast(on ? 'Sent by airmail (starred)' : 'Back to regular post');
       }
+      case 'keep': {
+        const m = state.messages.find((m) => m.uid === uid);
+        const on = !m?.pinned;
+        sfx.seal();
+        await api.keepLetter(state.folderId, uid, on);
+        if (m) {
+          m.pinned = on;
+          if (on) m.kept = true;
+          else {
+            const days = state.settings?.keepDays ?? 365;
+            m.kept = days === 0 || Date.now() - new Date(m.date).getTime() < days * 86400e3;
+          }
+        }
+        renderList();
+        renderLetter();
+        return toast(on ? 'Kept on this PC: it stays even when it’s older than your keep setting' : 'Back to your keep setting');
+      }
       case 'unread': {
         sfx.seal();
         await api.setFlag(state.folderId, uid, 'seen', false);
@@ -948,6 +981,7 @@ function openCompose(draft) {
   form.classList.remove('sealing');
   renderEnclosures();
   $('#compose').hidden = false;
+  setTimeout(() => warmSend({ form, scene: $('#send-scene'), courier: state.look.courier }), 400);
   const focus = !form.to.value ? form.to : !form.subject.value ? form.subject : form.text;
   focus.focus();
   if (focus === form.text) form.text.setSelectionRange(0, 0);
@@ -1170,7 +1204,14 @@ function fillSettings(s) {
   state.settings = s;
   $('#set-email').textContent = s.demo ? 'demo (you@example.com)' : s.email || '';
   $('#set-name').value = s.name || '';
-  $('#set-keep').value = String(s.keepDays);
+  // a period chosen before the list changed (say 5 years) stays as it was, shown as its own choice
+  const keep = $('#set-keep');
+  if (![...keep.options].some((o) => o.value === String(s.keepDays))) {
+    const d = s.keepDays;
+    const label = d % 365 === 0 ? `${d / 365} years` : d % 30 === 0 ? `${d / 30} months` : `${d} days`;
+    keep.add(new Option(label, String(d)), [...keep.options].find((o) => o.value === '0' || Number(o.value) > d) || null);
+  }
+  keep.value = String(s.keepDays);
   $('#set-chirp').checked = !!s.chirp;
   if (s.look) applyLook({ ...s.look, flyFrom: s.flyFrom });
   markChoice('#set-theme', state.look.theme);
@@ -1180,10 +1221,13 @@ function fillSettings(s) {
   $('#set-rounded').checked = state.look.rounded !== false;
   $('#set-emoji').checked = !!state.look.stripEmoji;
   $('#set-sounds').checked = state.look.sounds !== false;
-  $$('.courier-pic').forEach((el) => { if (!el.firstChild) el.innerHTML = courierSVG(el.dataset.courier, { withLetter: true, uid: `pick-${el.dataset.courier}` }); });
+  $$('.courier-pic').forEach((el) => {
+    if (!el.firstChild) el.innerHTML = el.dataset.courier === 'none' ? NO_COURIER_PIC : courierSVG(el.dataset.courier, { withLetter: true, uid: `pick-${el.dataset.courier}` });
+  });
+  courierOptions(state.look.courier);
   $('#set-folder').textContent = s.folder || '';
   $('#set-default-folder').hidden = !s.customFolder;
-  for (const id of ['#set-move-folder', '#set-use-folder']) $(id).disabled = s.demo;
+  for (const id of ['#set-move-folder', '#set-export', '#set-import']) $(id).disabled = s.demo;
   $('#lock-card').hidden = s.demo;
   $('#lock-off').hidden = !!s.lockSet;
   $('#lock-on').hidden = !s.lockSet;
@@ -1251,7 +1295,7 @@ $('#set-name').addEventListener('keydown', (e) => e.key === 'Enter' && e.target.
 $('#set-keep').addEventListener('change', (e) => {
   const days = Number(e.target.value);
   const label = e.target.selectedOptions[0].textContent;
-  saveSetting({ keepDays: days }, days ? `Keeping whole letters from the last ${label}` : 'Keeping every letter on this computer');
+  saveSetting({ keepDays: days }, days ? `Saving the last ${label.toLowerCase()} of letters on this PC` : 'Saving every letter on this PC');
 });
 
 $('#set-chirp').addEventListener('change', (e) => saveSetting({ chirp: e.target.checked }, e.target.checked ? 'The bird will chirp' : 'The bird will arrive quietly'));
@@ -1299,6 +1343,297 @@ function markChoice(group, value) {
   });
 }
 
+// ------------------------------------------------------------------------------------------
+// Right-click menu: our own, in the theme, instead of the browser's (Back, Refresh, Print...).
+// What's in it depends on what you clicked: a letter in the stack, a link, selected text, or
+// a text box.
+// ------------------------------------------------------------------------------------------
+
+const ctx = document.createElement('div');
+ctx.className = 'ctx-menu';
+ctx.setAttribute('role', 'menu');
+ctx.hidden = true;
+document.body.append(ctx);
+let ctxItems = [];
+let ctxActive = -1;
+
+function closeCtx() {
+  if (ctx.hidden) return;
+  ctx.hidden = true;
+  ctxItems = [];
+}
+
+function showCtx(items, x, y) {
+  items = items.filter(Boolean);
+  // drop leading, trailing and doubled separators
+  items = items.filter((it, i, a) => it !== '-' || (i > 0 && i < a.length - 1 && a[i - 1] !== '-'));
+  if (!items.length) return closeCtx();
+  ctxItems = items;
+  ctxActive = -1;
+  ctx.innerHTML = items.map((it, i) => it === '-'
+    ? '<div class="ctx-sep" role="separator"></div>'
+    : `<button type="button" class="ctx-item${it.danger ? ' danger' : ''}" role="menuitem" data-i="${i}" ${it.disabled ? 'disabled' : ''}>
+         <span>${esc(it.label)}</span>${it.keys ? `<kbd>${esc(it.keys)}</kbd>` : ''}</button>`).join('');
+  ctx.hidden = false;
+  const w = ctx.offsetWidth, h = ctx.offsetHeight;
+  ctx.style.left = `${Math.max(6, Math.min(x, innerWidth - w - 8))}px`;
+  ctx.style.top = `${Math.max(6, Math.min(y + h > innerHeight - 8 ? y - h : y, innerHeight - h - 8))}px`;
+  sfx.tick();
+}
+
+ctx.addEventListener('mousedown', (e) => e.preventDefault()); // keep the selection / caret
+ctx.addEventListener('click', (e) => {
+  const b = e.target.closest('.ctx-item');
+  if (!b || b.disabled) return;
+  const it = ctxItems[Number(b.dataset.i)];
+  closeCtx();
+  Promise.resolve().then(it.run).catch((err) => toast(err.message, 'error'));
+});
+ctx.addEventListener('mousemove', (e) => {
+  const b = e.target.closest('.ctx-item');
+  if (b) b.focus({ preventScroll: true });
+});
+document.addEventListener('mousedown', (e) => { if (!ctx.hidden && !ctx.contains(e.target)) closeCtx(); }, true);
+addEventListener('blur', closeCtx);
+addEventListener('resize', closeCtx);
+document.addEventListener('scroll', closeCtx, true);
+document.addEventListener('keydown', (e) => {
+  if (ctx.hidden) return;
+  const buttons = [...ctx.querySelectorAll('.ctx-item:not(:disabled)')];
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeCtx(); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const i = buttons.indexOf(document.activeElement);
+    const next = e.key === 'ArrowDown' ? (i + 1) % buttons.length : (i <= 0 ? buttons.length - 1 : i - 1);
+    buttons[next]?.focus();
+  }
+}, true);
+
+async function copyText(text) {
+  await navigator.clipboard.writeText(text);
+}
+
+// Menus for the different things you can right-click on.
+function editMenu(field) {
+  const isPw = field.type === 'password';
+  const hasSel = field.selectionStart !== field.selectionEnd;
+  const readOnly = field.readOnly || field.disabled;
+  return [
+    { label: 'Undo', keys: 'Ctrl+Z', run: () => { field.focus(); document.execCommand('undo'); }, disabled: readOnly },
+    '-',
+    !isPw && { label: 'Cut', keys: 'Ctrl+X', run: () => { field.focus(); document.execCommand('cut'); }, disabled: !hasSel || readOnly },
+    !isPw && { label: 'Copy', keys: 'Ctrl+C', run: () => { field.focus(); document.execCommand('copy'); }, disabled: !hasSel },
+    { label: 'Paste', keys: 'Ctrl+V', disabled: readOnly, run: async () => {
+      const text = await api.clipboardText();
+      field.focus();
+      if (text) document.execCommand('insertText', false, text);
+    } },
+    '-',
+    { label: 'Select all', keys: 'Ctrl+A', run: () => { field.focus(); field.select(); } },
+  ];
+}
+
+function linkMenu(a) {
+  const href = a.getAttribute('href') || '';
+  const mail = href.startsWith('mailto:') ? decodeURIComponent(href.slice(7).split('?')[0]) : '';
+  return [
+    mail
+      ? { label: `Write to ${mail}`, run: () => openCompose({ to: mail }) }
+      : { label: 'Open link', run: () => followLink(href, a.textContent) },
+    { label: mail ? 'Copy address' : 'Copy link address', run: () => copyText(mail || href) },
+  ];
+}
+
+function letterMenu(uid) {
+  const m = state.messages.find((x) => x.uid === uid);
+  if (!m) return [];
+  const act = (name) => async () => {
+    if (state.letter?.uid !== uid) await openLetter(uid);
+    return doAction(name);
+  };
+  const inTrash = state.folderId === 'trash';
+  return [
+    { label: 'Open', keys: 'Enter', run: () => openLetter(uid) },
+    '-',
+    { label: 'Reply', keys: 'R', run: act('reply') },
+    { label: 'Reply to everyone', keys: 'A', run: act('replyAll') },
+    { label: 'Forward', keys: 'F', run: act('forward') },
+    '-',
+    { label: m.flagged ? 'Unstar' : 'Star', keys: 'S', run: act('star') },
+    m.seen && { label: 'Reseal (mark unread)', keys: 'U', run: act('unread') },
+    !state.account?.demo && { label: m.pinned ? 'Stop keeping on this PC' : 'Keep on this PC', run: act('keep') },
+    '-',
+    state.folderId === 'inbox' && { label: 'File away', keys: 'E', run: act('archive') },
+    inTrash || state.folderId === 'spam'
+      ? { label: 'Back to the inbox', run: act('restore') }
+      : { label: 'Into the bin', keys: 'Del', danger: true, run: act('trash') },
+  ];
+}
+
+function selectionMenu(sel) {
+  return [{ label: 'Copy', keys: 'Ctrl+C', run: () => copyText(sel) }];
+}
+
+document.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const t = e.target instanceof Element ? e.target : e.target.parentElement;
+  const field = t?.closest('input:not([type=checkbox]):not([type=radio]):not([type=button]), textarea');
+  const sel = String(getSelection() || '').trim();
+  let items = [];
+  if (field) items = editMenu(field);
+  else if (t?.closest('a[href]')) items = linkMenu(t.closest('a[href]'));
+  else if (sel) items = selectionMenu(sel);
+  else if (t?.closest('.envelope')) items = letterMenu(Number(t.closest('.envelope').dataset.uid));
+  showCtx(items, e.clientX, e.clientY);
+});
+
+// The letter itself sits in its own frame: its right-clicks come through here.
+function frameContextMenu(frame, doc) {
+  doc.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const r = frame.getBoundingClientRect();
+    const t = e.target instanceof doc.defaultView.Element ? e.target : e.target.parentElement;
+    const a = t?.closest('a[href]');
+    const sel = String(doc.getSelection() || '').trim();
+    const items = a ? linkMenu(a) : sel ? selectionMenu(sel) : [{ label: 'Select all', keys: 'Ctrl+A', run: () => doc.execCommand('selectAll') }];
+    showCtx(items, r.left + e.clientX, r.top + e.clientY);
+  });
+  doc.addEventListener('mousedown', closeCtx);
+}
+
+// ------------------------------------------------------------------------------------------
+// Themed drop-downs. Windows draws a <select>'s open list itself (plain grey and white), so
+// each settings <select> gets a paper menu of our own on top. The real <select> stays
+// underneath, hidden, and keeps the value: code still reads and sets select.value and listens
+// for 'change' exactly as before.
+// ------------------------------------------------------------------------------------------
+
+let openPicker = null;
+
+function fancySelect(select) {
+  const wrap = document.createElement('span');
+  wrap.className = 'pick';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'pick-btn';
+  btn.setAttribute('aria-haspopup', 'listbox');
+  btn.setAttribute('aria-expanded', 'false');
+  btn.innerHTML = '<span class="pick-label"></span><svg class="pick-caret" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5 6 6.5 11 1.5"/></svg>';
+  const menu = document.createElement('ul');
+  menu.className = 'pick-menu';
+  menu.setAttribute('role', 'listbox');
+  menu.hidden = true;
+  select.after(wrap);
+  wrap.append(select, btn, menu);
+  select.tabIndex = -1;
+  select.setAttribute('aria-hidden', 'true');
+  select.addEventListener('focus', () => btn.focus());
+  const labelText = select.closest('label')?.querySelector('span')?.textContent;
+  if (labelText) btn.setAttribute('aria-label', labelText);
+  // A click anywhere in the surrounding <label> (an option, the caption) would otherwise also
+  // "click" the hidden select and pop up Windows' own plain list.
+  select.closest('label')?.addEventListener('click', (e) => {
+    if (btn.contains(e.target)) return;
+    e.preventDefault();
+    if (!menu.contains(e.target)) btn.focus();
+  });
+
+  let active = 0;
+  const items = () => [...menu.children];
+  const build = () => {
+    menu.innerHTML = [...select.options].map((o, i) =>
+      `<li class="pick-opt" role="option" data-i="${i}" aria-selected="${o.selected}">${esc(o.textContent)}</li>`).join('');
+  };
+  const sync = () => {
+    const o = select.options[select.selectedIndex];
+    btn.querySelector('.pick-label').textContent = o ? o.textContent : '';
+    items().forEach((li, i) => li.setAttribute('aria-selected', String(i === select.selectedIndex)));
+    btn.disabled = select.disabled;
+  };
+  const highlight = (i) => {
+    const list = items();
+    active = Math.max(0, Math.min(list.length - 1, i));
+    list.forEach((li, j) => li.classList.toggle('active', j === active));
+    list[active]?.scrollIntoView({ block: 'nearest' });
+  };
+  const close = (focus = false) => {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    wrap.classList.remove('open');
+    btn.setAttribute('aria-expanded', 'false');
+    if (openPicker === close) openPicker = null;
+    if (focus) btn.focus();
+  };
+  const open = () => {
+    if (btn.disabled) return;
+    openPicker?.();
+    build();
+    menu.hidden = false;
+    wrap.classList.add('open');
+    btn.setAttribute('aria-expanded', 'true');
+    // open upwards if there isn't room below
+    const r = btn.getBoundingClientRect();
+    wrap.classList.toggle('up', innerHeight - r.bottom < menu.offsetHeight + 16 && r.top > menu.offsetHeight + 16);
+    highlight(select.selectedIndex);
+    openPicker = close;
+  };
+  const choose = (i) => {
+    const changed = i !== select.selectedIndex;
+    select.selectedIndex = i;
+    sync();
+    close(true);
+    if (changed) select.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+
+  btn.addEventListener('click', () => (menu.hidden ? open() : close()));
+  btn.addEventListener('keydown', (e) => {
+    const isOpen = !menu.hidden;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!isOpen) return open();
+      highlight(active + (e.key === 'ArrowDown' ? 1 : -1));
+    } else if (e.key === 'Home' || e.key === 'End') {
+      if (!isOpen) return;
+      e.preventDefault();
+      highlight(e.key === 'Home' ? 0 : items().length - 1);
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (isOpen) choose(active); else open();
+    } else if (e.key === 'Escape' && isOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    } else if (e.key === 'Tab') {
+      close();
+    }
+  });
+  menu.addEventListener('mousemove', (e) => {
+    const li = e.target.closest('.pick-opt');
+    if (li && Number(li.dataset.i) !== active) highlight(Number(li.dataset.i));
+  });
+  menu.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus on the button
+  menu.addEventListener('click', (e) => {
+    const li = e.target.closest('.pick-opt');
+    if (li) choose(Number(li.dataset.i));
+  });
+
+  // Code elsewhere sets select.value and select.disabled directly: follow along.
+  const proto = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  Object.defineProperty(select, 'value', {
+    get() { return proto.get.call(this); },
+    set(v) { proto.set.call(this, v); sync(); },
+  });
+  new MutationObserver(sync).observe(select, { attributes: true, attributeFilter: ['disabled'], childList: true, subtree: true });
+  build();
+  sync();
+}
+
+document.addEventListener('mousedown', (e) => {
+  if (openPicker && !e.target.closest('.pick')) openPicker();
+});
+addEventListener('blur', () => openPicker?.());
+$$('.settings-card select').forEach(fancySelect);
+
 function onChoice(group, fn) {
   $(group).addEventListener('click', (e) => {
     const b = e.target.closest('[data-value]');
@@ -1316,9 +1651,22 @@ onChoice('#set-theme', (theme) => {
     fantasy: 'Fantasy: iron, war banners and blood-red wax',
   }[theme] || 'Café: cream and latte');
 });
+// Without a courier the courier's own options mean nothing, so they step aside.
+function courierOptions(courier) {
+  const none = courier === 'none';
+  $('#set-fly-from').closest('.seg-field').hidden = none;
+  $('#set-perch').closest('.seg-field').hidden = none;
+  $$('.courier-only').forEach((el) => (el.hidden = none));
+  $('.no-courier-note').hidden = !none;
+}
 onChoice('#set-courier', (courier) => {
   applyLook({ courier });
-  saveSetting({ courier }, { eagle: 'An eagle will bring your letters', dragon: 'A dragon will bring your letters' }[courier] || 'A robin will bring your letters');
+  courierOptions(courier);
+  saveSetting({ courier }, {
+    eagle: 'An eagle will bring your letters',
+    dragon: 'A dragon will bring your letters',
+    none: 'No notifications: new mail arrives quietly',
+  }[courier] || 'A robin will bring your letters');
 });
 onChoice('#set-fly-from', (flyFrom) => {
   applyLook({ flyFrom });
@@ -1445,12 +1793,43 @@ async function folderAction(fn, done) {
     toast(err.message, 'error');
   }
 }
-$('#set-move-folder').addEventListener('click', (e) => {
-  e.currentTarget.textContent = 'Moving…';
-  folderAction(api.moveMailFolder, (f) => `Your letters now live in ${f}`).finally(() => ($('#set-move-folder').textContent = 'Move it somewhere else…'));
+// a button that says what it's doing while it works
+async function busy(btn, text, work) {
+  const was = btn.textContent;
+  btn.textContent = text;
+  btn.disabled = true;
+  try {
+    return await work();
+  } finally {
+    btn.textContent = was;
+    btn.disabled = false;
+  }
+}
+$('#set-move-folder').addEventListener('click', (e) => busy(e.currentTarget, 'Moving…', () => folderAction(api.moveMailFolder, (msg) => msg)));
+$('#set-default-folder').addEventListener('click', (e) => busy(e.currentTarget, 'Moving…', () => folderAction(api.moveMailHome, (msg) => msg)));
+$('#set-export').addEventListener('click', (e) => busy(e.currentTarget, 'Packing…', async () => {
+  try {
+    const file = await api.exportBackup();
+    if (file) toast(`Backup saved: ${file.split(/[\\/]/).pop()}`);
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}));
+$('#set-import').addEventListener('click', (e) => {
+  const btn = e.currentTarget;
+  api.pickBackup().then(async (b) => {
+    if (!b) return;
+    const when = b.made ? new Date(b.made).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+    const what = `the backup of ${b.address}${when ? ` from ${when}` : ''}`;
+    if (!b.known) {
+      toast(`That's ${what}. Add that address as a post box first, then import it.`, 'error');
+      return;
+    }
+    if (b.exists && !confirm(`Restore ${what}?\n\nThe letters saved on this PC for ${b.address} are replaced by the ones in the backup. Your mail in Gmail is not touched.`)) return;
+    await busy(btn, 'Restoring…', () => folderAction(() => api.importBackup(b.path), () =>
+      b.active ? `Restored ${what}` : `Restored ${what}. Switch to that post box to see it.`));
+  }).catch((err) => toast(err.message, 'error'));
 });
-$('#set-use-folder').addEventListener('click', () => folderAction(api.useMailFolder, (r) => `Using the copy in ${r.folder}`));
-$('#set-default-folder').addEventListener('click', () => folderAction(api.useDefaultMailFolder, () => 'Back in the usual place'));
 $('#welcome-use-folder').addEventListener('click', async () => {
   try {
     const r = await api.useMailFolder();

@@ -152,6 +152,28 @@ impl Mailbox {
         model::letter_from_raw(folder, uid, &raw, flagged)
     }
 
+    /// Keep this letter whole on this computer whatever its age (fetching it if need be), or
+    /// hand it back to the keep setting, which clears it now if it's older than that.
+    pub async fn keep(&self, folder: &str, uid: u32, on: bool) -> Result<()> {
+        let p = self.store.lookup(folder, uid).ok_or_else(|| anyhow!("That letter isn't in the list on this computer yet."))?;
+        let cut = cutoff(self.keep_days.load(Ordering::Relaxed));
+        if on {
+            let mut msgid = p.msgid;
+            if !p.has_body || self.store.read_body(p.msgid).is_none() {
+                let (raw, fetched) = self.gmail.fetch_raw(folder, uid).await?;
+                self.store.write_body(fetched, &raw)?;
+                msgid = fetched;
+            }
+            self.store.set_pinned(msgid, true)?;
+        } else {
+            self.store.set_pinned(p.msgid, false)?;
+            if p.date < cut {
+                self.store.prune_bodies(cut)?;
+            }
+        }
+        Ok(())
+    }
+
     pub async fn attachment(&self, folder: &str, uid: u32, index: usize) -> Result<(String, Vec<u8>)> {
         let (raw, _) = self.raw(folder, uid).await?;
         model::attachment_from_raw(&raw, index)

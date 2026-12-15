@@ -96,6 +96,7 @@ impl Demo {
             flagged: d.flagged,
             has_attachments: !d.attachments.is_empty(),
             kept: true,
+            pinned: false,
         }
     }
 

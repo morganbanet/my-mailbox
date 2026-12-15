@@ -246,3 +246,11 @@
 :root[data-theme="rustic"] .menu-card .link-btn { color: #ecdcbc; }
 :root[data-theme="rustic"] .toast { color: #2e1d12; }
 :root[data-theme="rustic"] .toast.error { color: var(--wax); }
+
+:root[data-theme="rustic"] .pick-btn { border-bottom-color: rgba(110,66,30,.45); }
+:root[data-theme="rustic"] .pick-btn:hover { background: rgba(110,66,30,.07); }
+:root[data-theme="rustic"] .pick-menu {
+  background: var(--grain), var(--fibers), radial-gradient(ellipse at 50% 30%, #f7ebd0, #e8d3a8);
+  box-shadow: 0 0 0 1px rgba(60,30,12,.4), 0 2px 4px rgba(30,12,4,.2), 0 16px 30px -10px rgba(30,12,4,.6);
+}
+:root[data-theme="rustic"] .pick-opt.active { background: rgba(110,66,30,.13); }
