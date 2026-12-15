@@ -1,6 +1,8 @@
 // Hide the console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod courier;
 mod demo;
 mod diag;
 mod gmail;
@@ -49,9 +51,11 @@ struct AppState {
     pending: Mutex<Vec<Summary>>,
     /// The bird's clickable area inside the overlay, in CSS pixels.
     hitbox: Mutex<Option<(f64, f64, f64, f64)>>,
+    #[cfg_attr(target_os = "linux", allow(dead_code))] // Linux: the courier helper does this
     poller_running: AtomicBool,
     /// The bird page has loaded and is listening.
     bird_ready: AtomicBool,
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     bird_building: AtomicBool,
     while_away: AtomicBool,
     /// Set when the bird is clicked before the mail window exists: (uid to open).
@@ -386,6 +390,12 @@ fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
 /// so an idle My Mailbox in the tray holds no web view at all.
 fn show_main(app: &AppHandle) {
     if let Some(w) = main_window(app) {
+        // Wayland lets an app neither bring back a minimized window nor raise one by itself
+        // (GNOME just says "My Mailbox is ready"). Showing it afresh puts it in front.
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() && !w.is_focused().unwrap_or(false) {
+            let _ = w.hide();
+        }
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -463,6 +473,27 @@ struct BirdPayload {
 fn deliver_bird(app: &AppHandle, while_away: bool) {
     let state = app.state::<AppState>();
     state.while_away.store(while_away, Ordering::SeqCst);
+    // Linux: the bird flies from a helper process of its own (see courier.rs).
+    #[cfg(target_os = "linux")]
+    {
+        if !courier::running() {
+            state.bird_ready.store(false, Ordering::SeqCst);
+            if let Err(e) = courier::start(app) {
+                diag!("could not start the courier: {e}");
+            }
+        } else if state.bird_ready.load(Ordering::SeqCst) {
+            if let Some(payload) = bird_payload(app, while_away) {
+                courier::send(json!({ "cmd": "deliver", "payload": payload }));
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    deliver_to_window(app, while_away);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn deliver_to_window(app: &AppHandle, while_away: bool) {
+    let state = app.state::<AppState>();
     let Some(bird) = app.get_webview_window("bird") else {
         // The overlay only exists while a bird is out. Build it; it calls `bird_ready` once
         // loaded, which delivers.
@@ -481,10 +512,27 @@ fn deliver_bird(app: &AppHandle, while_away: bool) {
     if !state.bird_ready.load(Ordering::SeqCst) {
         return;
     }
-    let payload = {
+    let Some(payload) = bird_payload(app, while_away) else { return };
+    if !bird.is_visible().unwrap_or(false) {
+        if let Ok(Some(monitor)) = bird.primary_monitor() {
+            let area = monitor.work_area();
+            let _ = bird.set_position(PhysicalPosition::new(area.position.x, area.position.y));
+            let _ = bird.set_size(PhysicalSize::new(area.size.width, area.size.height));
+        }
+        let _ = bird.set_ignore_cursor_events(true);
+        let _ = bird.show();
+        let _ = bird.set_always_on_top(true);
+    }
+    let _ = bird.emit("bird:deliver", payload);
+    start_hover_poller(app.clone());
+}
+
+/// What the bird carries: who the newest letter is from, and how the bird should look.
+fn bird_payload(app: &AppHandle, while_away: bool) -> Option<BirdPayload> {
+    Some({
         let state = app.state::<AppState>();
         let pending = state.pending.lock().unwrap();
-        let Some(latest) = pending.first() else { return };
+        let latest = pending.first()?;
         let s = store::load(app);
         let to = state.pending_from.lock().unwrap().clone().or_else(|| s.email.clone()).unwrap_or_default();
         let is_open = s.email.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(&to));
@@ -504,28 +552,60 @@ fn deliver_bird(app: &AppHandle, while_away: bool) {
             locked,
             account: if s.accounts.len() > 1 { to } else { String::new() },
         }
-    };
-    if !bird.is_visible().unwrap_or(false) {
-        if let Ok(Some(monitor)) = bird.primary_monitor() {
-            let area = monitor.work_area();
-            let _ = bird.set_position(PhysicalPosition::new(area.position.x, area.position.y));
-            let _ = bird.set_size(PhysicalSize::new(area.size.width, area.size.height));
-        }
-        #[cfg(not(target_os = "linux"))]
-        let _ = bird.set_ignore_cursor_events(true);
-        let _ = bird.show();
-        // On Linux the window only exists for real once shown (asking before then crashes),
-        // so it's made click-through right after.
-        #[cfg(target_os = "linux")]
-        let _ = bird.set_ignore_cursor_events(true);
-        let _ = bird.set_always_on_top(true);
+    })
+}
+
+/// Sends a waiting bird away at once.
+fn close_bird(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        courier::stop();
+        courier_gone(app);
     }
-    let _ = bird.emit("bird:deliver", payload);
-    start_hover_poller(app.clone());
+    #[cfg(not(target_os = "linux"))]
+    if let Some(b) = app.get_webview_window("bird") {
+        let _ = b.close();
+    }
+}
+
+/// Asks a waiting bird to fly off (with the letter delivered).
+fn bird_leave(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        courier::send(json!({ "cmd": "leave" }));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app.emit_to("bird", "bird:leave", ());
+}
+
+/// A message from the courier helper (Linux).
+#[cfg(target_os = "linux")]
+fn courier_said(app: &AppHandle, msg: &serde_json::Value) {
+    match msg["cmd"].as_str() {
+        Some("ready") => bird_ready(app.clone(), app.state()),
+        Some("clicked") => bird_clicked(app.clone(), app.state()),
+        Some("shoo") => bird_shoo(app.state()),
+        Some("log") => ui_log(
+            msg["level"].as_str().unwrap_or_default().to_string(),
+            msg["msg"].as_str().unwrap_or_default().to_string(),
+        ),
+        _ => {}
+    }
+}
+
+/// The courier helper has gone: the bird has flown off.
+#[cfg(target_os = "linux")]
+fn courier_gone(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    *state.hitbox.lock().unwrap() = None;
+    state.bird_ready.store(false, Ordering::SeqCst);
 }
 
 /// The overlay covers the screen but must let clicks through everywhere except the bird.
 /// While the bird is visible, watch the cursor and only catch the mouse when it's over the bird.
+#[cfg(not(target_os = "linux"))]
 fn start_hover_poller(app: AppHandle) {
     if app.state::<AppState>().poller_running.swap(true, Ordering::SeqCst) {
         return;
@@ -749,9 +829,7 @@ fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: SettingsPa
         if patch.courier.as_deref() == Some("none") {
             // send away a bird that's already waiting, and forget what it carried
             state.pending.lock().unwrap().clear();
-            if let Some(b) = app.get_webview_window("bird") {
-                let _ = b.close();
-            }
+            close_bird(&app);
         }
         if let Some(f) = pick(&patch.fly_from, &["left", "right"]) {
             s.fly_from = Some(f);
@@ -1619,7 +1697,7 @@ fn bird_ready(app: AppHandle, state: State<'_, AppState>) {
     state.bird_ready.store(true, Ordering::SeqCst);
     let while_away = state.while_away.load(Ordering::SeqCst);
     if state.pending.lock().unwrap().is_empty() {
-        let _ = app.get_webview_window("bird").map(|b| b.close());
+        close_bird(&app);
     } else {
         deliver_bird(&app, while_away);
     }
@@ -1843,10 +1921,10 @@ fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             NewWindowResponse::Deny
         })
         .build()?;
-    // Linux under X11: WebKit eases every scroll into place, which over XWayland reads as the
-    // page lagging behind your fingers. Scroll straight to where you asked instead.
+    // Linux on X11 (an X11 session, or GDK_BACKEND=x11): WebKit eases every scroll into place,
+    // which there reads as the page lagging behind your fingers. Scroll straight there instead.
     #[cfg(target_os = "linux")]
-    if std::env::var("GDK_BACKEND").is_ok_and(|b| b == "x11") {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() || std::env::var("GDK_BACKEND").is_ok_and(|b| b == "x11") {
         let _ = main.with_webview(|wv| {
             use webkit2gtk::{SettingsExt, WebViewExt};
             if let Some(settings) = WebViewExt::settings(&wv.inner()) {
@@ -1884,7 +1962,7 @@ fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             let had = !state.pending.lock().unwrap().is_empty();
             if had {
                 state.pending.lock().unwrap().clear();
-                let _ = handle.emit_to("bird", "bird:leave", ());
+                bird_leave(&handle);
             }
         }
     });
@@ -1905,6 +1983,11 @@ fn build_bird(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .visible(false)
         .additional_browser_args(BROWSER_ARGS)
         .on_navigation(is_app_url);
+    // Linux: the helper keeps its web data apart from the mail window's (two programs, one folder).
+    #[cfg(target_os = "linux")]
+    if let Ok(dir) = app.path().app_cache_dir() {
+        builder = builder.data_directory(dir.join("courier"));
+    }
     if let Ok(Some(monitor)) = app.primary_monitor() {
         let area = monitor.work_area();
         let scale = monitor.scale_factor();
@@ -1913,7 +1996,7 @@ fn build_bird(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             .inner_size(area.size.width as f64 / scale, area.size.height as f64 / scale);
     }
     let bird = builder.build()?;
-    // (Linux: done when it's first shown instead, see above.)
+    // (Linux: the helper sets which parts catch the mouse once it's shown, see courier.rs.)
     #[cfg(not(target_os = "linux"))]
     let _ = bird.set_ignore_cursor_events(true);
     // Ubuntu's dock hides itself when an ordinary window overlaps it, and the courier's window
@@ -1967,18 +2050,18 @@ async fn open_attachment(state: State<'_, AppState>, folder_id: String, uid: u32
 }
 
 fn main() {
-    // Ubuntu: the courier flies in a see-through, click-through window placed over the desktop,
-    // which Wayland doesn't allow apps to do, so use X11 (XWayland, always there on Ubuntu).
+    let args: Vec<String> = std::env::args().collect();
+    let context = tauri::generate_context!();
+    // Linux: the mail window runs natively (Wayland on Ubuntu), and the courier bird flies from
+    // a helper copy of the program on X11 (see courier.rs). This is that helper.
     // (DMA-BUF rendering is left on: turning it off puts all drawing on the CPU, which made
     // scrolling crawl at 7 frames a second on an Intel laptop. If a graphics driver shows the
     // window blank, start it with WEBKIT_DISABLE_DMABUF_RENDERER=1.)
     #[cfg(target_os = "linux")]
-    {
-        if std::env::var_os("GDK_BACKEND").is_none() {
-            std::env::set_var("GDK_BACKEND", "x11");
-        }
+    if args.iter().any(|a| a == "--courier") {
+        courier::run_helper(context);
+        return;
     }
-    let args: Vec<String> = std::env::args().collect();
     let start_hidden = args.iter().any(|a| a == "--hidden");
     let force_demo = args.iter().any(|a| a == "--demo");
 
@@ -2038,7 +2121,7 @@ fn main() {
             export_backup, pick_backup, import_backup, letters_beyond,
             attachment_bytes, attachment_html, open_attachment, switch_account
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while starting My Mailbox")
         .run(|app, event| match event {
             tauri::RunEvent::ExitRequested { api, code, .. } => {

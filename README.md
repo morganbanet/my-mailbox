@@ -60,9 +60,9 @@ sudo apt install ./My-Mailbox_0.1.0_amd64.deb
 Then open My Mailbox from your apps. **Other Linux systems:** download `My-Mailbox_x.y.z_amd64.AppImage`,
 make it executable (`chmod +x My-Mailbox_*.AppImage`) and run it.
 
-On Linux the courier flies in a see-through window over your desktop, which Wayland doesn't allow, so
-My Mailbox runs through XWayland (always there on Ubuntu). The tray icon needs a desktop that shows
-tray icons: Ubuntu does out of the box.
+On Linux the mail window runs natively on Wayland. The courier flies in a see-through window over your
+desktop, which Wayland doesn't let apps do, so the bird flies from a small helper that uses XWayland
+(always there on Ubuntu). The tray icon needs a desktop that shows tray icons: Ubuntu does out of the box.
 
 To sign in you need a Gmail **app password**, not your normal password:
 
