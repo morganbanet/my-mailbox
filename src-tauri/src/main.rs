@@ -1003,9 +1003,9 @@ fn restart_after_move(app: &AppHandle) -> Res<()> {
 /// switches to those instead.
 #[tauri::command]
 async fn move_mail_folder(app: AppHandle) -> Res<Option<String>> {
+    // Letters go straight into the folder you pick (in a folder named after the address, so
+    // several accounts can share it).
     let Some(root) = pick_folder(&app, "Where should your letters be kept?").await? else { return Ok(None) };
-    // Picking the "My Mailbox" folder itself is fine too.
-    let root = if root.file_name().is_some_and(|n| n == "My Mailbox") { root } else { root.join("My Mailbox") };
     move_copy_to(&app, root).await.map(Some)
 }
 
@@ -1043,6 +1043,10 @@ async fn move_copy_to(app: &AppHandle, root: PathBuf) -> Res<String> {
             if std::fs::rename(&o, &n).is_err() {
                 copy_dir(&o, &n)?;
                 std::fs::remove_dir_all(&o)?;
+            }
+            // Leave no empty folder behind (remove_dir only removes an empty one).
+            if let Some(old_root) = o.parent() {
+                let _ = std::fs::remove_dir(old_root);
             }
         } else {
             std::fs::create_dir_all(&n)?;
