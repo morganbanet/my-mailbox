@@ -155,10 +155,19 @@ fn start_gmail(app: &AppHandle, account: Account) -> Res<()> {
     let state = app.state::<AppState>();
     *state.storage_error.lock().unwrap() = None;
     let dir = mail_dir(app, &account.email).ok_or("No folder for the mail copy.")?;
-    let key = state.key.lock().unwrap().clone();
+    let mut key = state.key.lock().unwrap().clone();
+    let mut remembered = false;
     if key.is_none() && vault::is_locked(&dir) {
-        start_locked(app, account);
-        return Ok(());
+        if !store::load(app).lock_on_start.unwrap_or(true) {
+            key = remembered_key(&account.email);
+            remembered = key.is_some();
+        }
+        if key.is_none() {
+            start_locked(app, account);
+            return Ok(());
+        }
+        *state.key.lock().unwrap() = key.clone();
+        touch_activity(app);
     }
     let missing_root = mail_root(app).is_some_and(|r| !r.exists()) && store::load(app).mail_root.is_some();
     let opened = if missing_root {
@@ -168,6 +177,14 @@ fn start_gmail(app: &AppHandle, account: Account) -> Res<()> {
     };
     let local = match opened {
         Ok(l) => Arc::new(l),
+        Err(e) if remembered => {
+            // The remembered key no longer fits (say a backup with another password was restored).
+            diag!("the remembered key didn't open the copy: {e:#}");
+            forget_key(&account.email);
+            *state.key.lock().unwrap() = None;
+            start_locked(app, account);
+            return Ok(());
+        }
         Err(e) => {
             diag!("could not open the mail copy: {e:#}");
             let msg = format!("Your letters are kept in {}, but they can’t be opened there right now: {e:#}", dir.display());
@@ -294,6 +311,37 @@ async fn switch_to(app: &AppHandle, email: &str) -> Res<()> {
 
 fn is_locked(app: &AppHandle) -> bool {
     app.state::<AppState>().locked.load(Ordering::SeqCst)
+}
+
+const KEY_SERVICE: &str = "My Mailbox (mail key)";
+
+/// The key remembered in Windows Credential Manager, if you chose not to be asked on start.
+fn remembered_key(email: &str) -> Option<vault::Key> {
+    let text = keyring::Entry::new(KEY_SERVICE, email).ok()?.get_password().ok()?;
+    vault::Key::from_text(&text)
+}
+
+fn forget_key(email: &str) {
+    if let Ok(entry) = keyring::Entry::new(KEY_SERVICE, email) {
+        let _ = entry.delete_credential();
+    }
+}
+
+/// Keeps Credential Manager in step with "ask for the password when My Mailbox starts":
+/// the key is remembered only while that's off (and the mailbox is open).
+fn sync_remembered_key(app: &AppHandle) {
+    let settings = store::load(app);
+    let Some(email) = settings.email.clone() else { return };
+    let key = app.state::<AppState>().key.lock().unwrap().clone();
+    match key {
+        Some(k) if !settings.lock_on_start.unwrap_or(true) => {
+            if let Ok(entry) = keyring::Entry::new(KEY_SERVICE, &email) {
+                let _ = entry.set_password(&k.to_text());
+            }
+        }
+        _ if settings.lock_on_start.unwrap_or(true) => forget_key(&email),
+        _ => {}
+    }
 }
 
 /// Locks the mailbox: saves and closes the copy, forgets the key, and tells the window.
@@ -625,6 +673,9 @@ fn get_settings(app: AppHandle, state: State<'_, AppState>) -> serde_json::Value
         "perch": settings.perch.clone().unwrap_or_else(|| "right".into()),
         "lockSet": lock_dir.is_some_and(|d| vault::is_locked(&d)),
         "lockAfter": settings.lock_after.unwrap_or(15),
+        "lockOnStart": settings.lock_on_start.unwrap_or(true),
+        "lockOnMinimize": settings.lock_on_minimize.unwrap_or(false),
+        "lockOnHide": settings.lock_on_hide.unwrap_or(false),
         "customFolder": settings.mail_root.is_some(),
         "sealed": matches!(&backend, Some(Backend::Gmail(m, _)) if m.store.is_sealed()),
         "stripEmoji": settings.strip_emoji.unwrap_or(false),
@@ -654,6 +705,9 @@ struct SettingsPatch {
     fly_from: Option<String>,
     perch: Option<String>,
     lock_after: Option<u32>,
+    lock_on_start: Option<bool>,
+    lock_on_minimize: Option<bool>,
+    lock_on_hide: Option<bool>,
     strip_emoji: Option<bool>,
     sounds: Option<bool>,
 }
@@ -704,6 +758,15 @@ fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: SettingsPa
         if let Some(m) = patch.lock_after {
             s.lock_after = Some(m);
         }
+        if let Some(on) = patch.lock_on_start {
+            s.lock_on_start = Some(on);
+        }
+        if let Some(on) = patch.lock_on_minimize {
+            s.lock_on_minimize = Some(on);
+        }
+        if let Some(on) = patch.lock_on_hide {
+            s.lock_on_hide = Some(on);
+        }
         if let Some(e) = patch.strip_emoji {
             s.strip_emoji = Some(e);
         }
@@ -713,6 +776,9 @@ fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: SettingsPa
     });
     if patch.theme.is_some() || patch.rounded.is_some() {
         apply_look(&app);
+    }
+    if patch.lock_on_start.is_some() {
+        sync_remembered_key(&app);
     }
     if let Some(Backend::Gmail(m, _)) = state.backend.lock().unwrap().clone() {
         if let Some(name) = &patch.name {
@@ -851,6 +917,7 @@ async fn unlock(app: AppHandle, password: String) -> Res<()> {
     *app.state::<AppState>().key.lock().unwrap() = Some(key);
     touch_activity(&app);
     diag!("mailbox unlocked");
+    sync_remembered_key(&app);
     start_gmail(&app, account)
 }
 
@@ -892,6 +959,7 @@ async fn set_lock(app: AppHandle, password: String) -> Res<()> {
     *app.state::<AppState>().key.lock().unwrap() = Some(key);
     touch_activity(&app);
     diag!("mailbox lock set");
+    sync_remembered_key(&app);
     start_gmail(&app, account)
 }
 
@@ -923,6 +991,9 @@ async fn remove_lock(app: AppHandle, password: String) -> Res<()> {
     let state = app.state::<AppState>();
     *state.key.lock().unwrap() = if result.is_ok() { None } else { Some(key) };
     state.locked.store(false, Ordering::SeqCst);
+    if result.is_ok() {
+        forget_key(&account.email);
+    }
     let restarted = start_gmail(&app, account);
     result.and(restarted)
 }
@@ -942,6 +1013,7 @@ async fn forget_locked_copy(app: AppHandle) -> Res<()> {
     let state = app.state::<AppState>();
     *state.key.lock().unwrap() = None;
     state.locked.store(false, Ordering::SeqCst);
+    forget_key(&account.email);
     diag!("locked copy discarded");
     start_gmail(&app, account)
 }
@@ -1714,7 +1786,19 @@ fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     }
     set_window_corners(&main, store::load(app).rounded.unwrap_or(true));
     let handle = app.clone();
+    let window = main.clone();
     main.on_window_event(move |event| {
+        let lock_if = |wanted: fn(&store::Settings) -> Option<bool>| {
+            if wanted(&store::load(&handle)).unwrap_or(false) && handle.state::<AppState>().key.lock().unwrap().is_some() {
+                let h = handle.clone();
+                tauri::async_runtime::spawn(async move { lock_mailbox(&h).await });
+            }
+        };
+        match event {
+            WindowEvent::Resized(_) if window.is_minimized().unwrap_or(false) => lock_if(|s| s.lock_on_minimize),
+            WindowEvent::CloseRequested { .. } => lock_if(|s| s.lock_on_hide),
+            _ => {}
+        }
         if let WindowEvent::Focused(true) = event {
             touch_activity(&handle);
             // Opening the mailbox yourself counts as receiving the letters.

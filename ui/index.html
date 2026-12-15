@@ -272,15 +272,20 @@
           </div>
           <div id="lock-on" hidden>
             <p class="settings-note">Your letters on this computer are encrypted. <span id="lock-status"></span></p>
-            <label class="field"><span>Ask for the password</span>
+            <div class="field lock-when"><span>Lock it</span></div>
+            <label class="check"><input type="checkbox" id="lock-on-start"><span>When My Mailbox is closed <small>(ask for the password when it starts)</small></span></label>
+            <label class="check"><input type="checkbox" id="lock-on-min"><span>When it's minimized</span></label>
+            <label class="check"><input type="checkbox" id="lock-on-hide"><span>When I close the window to the tray</span></label>
+            <label class="field"><span>After being idle for</span>
               <select id="lock-after">
-                <option value="0">only when My Mailbox starts</option>
-                <option value="5">on start, and after 5 minutes unused</option>
-                <option value="15">on start, and after 15 minutes unused</option>
-                <option value="60">on start, and after an hour unused</option>
-                <option value="240">on start, and after 4 hours unused</option>
+                <option value="0">Don't lock when idle</option>
+                <option value="5">5 minutes</option>
+                <option value="10">10 minutes</option>
+                <option value="15">15 minutes</option>
+                <option value="25">25 minutes</option>
               </select>
             </label>
+            <p class="settings-note small" id="lock-start-note" hidden>With "When My Mailbox is closed" off, the key is kept in Windows Credential Manager so the mailbox opens without asking. Anyone using your Windows account can then read it.</p>
             <div class="settings-row"><button class="ink-stamp red" id="lock-now" type="button">Seal it now</button></div>
             <details class="settings-more">
               <summary>Change or remove the password</summary>

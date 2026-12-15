@@ -1233,7 +1233,18 @@ function fillSettings(s) {
   $('#lock-card').hidden = s.demo;
   $('#lock-off').hidden = !!s.lockSet;
   $('#lock-on').hidden = !s.lockSet;
-  $('#lock-after').value = String(s.lockAfter ?? 15);
+  // an idle time picked before this list (say an hour) stays, shown as its own choice
+  const after = $('#lock-after');
+  const mins = Number(s.lockAfter ?? 15);
+  if (![...after.options].some((o) => Number(o.value) === mins)) {
+    const label = mins % 60 === 0 ? `${mins / 60} hour${mins === 60 ? '' : 's'}` : `${mins} minutes`;
+    after.add(new Option(label, String(mins)), [...after.options].find((o) => Number(o.value) > mins) || null);
+  }
+  after.value = String(mins);
+  $('#lock-on-start').checked = s.lockOnStart !== false;
+  $('#lock-on-min').checked = !!s.lockOnMinimize;
+  $('#lock-on-hide').checked = !!s.lockOnHide;
+  $('#lock-start-note').hidden = s.lockOnStart !== false;
   $('#lock-status').textContent = s.sealed ? 'Everything here is sealed.' : '';
   $('#lock-error').textContent = '';
   for (const id of ['#lock-new', '#lock-new2', '#lock-old', '#lock-change']) $(id).value = '';
@@ -1784,7 +1795,17 @@ $('#lock-set').addEventListener('click', (e) => {
   });
 });
 $('#lock-now').addEventListener('click', () => { sfx.seal(); api.lockNow().catch((err) => toast(err.message, 'error')); });
-$('#lock-after').addEventListener('change', (e) => saveSetting({ lockAfter: Number(e.target.value) }, 'Saved'));
+$('#lock-after').addEventListener('change', (e) => {
+  const mins = Number(e.target.value);
+  saveSetting({ lockAfter: mins }, mins ? `Locks after ${e.target.selectedOptions[0].textContent} idle` : 'Won’t lock when idle');
+});
+$('#lock-on-start').addEventListener('change', (e) => {
+  $('#lock-start-note').hidden = e.target.checked;
+  if (state.settings) state.settings.lockOnStart = e.target.checked;
+  saveSetting({ lockOnStart: e.target.checked }, e.target.checked ? 'It’ll ask for the password when it starts' : 'It’ll open without asking when it starts');
+});
+$('#lock-on-min').addEventListener('change', (e) => saveSetting({ lockOnMinimize: e.target.checked }, e.target.checked ? 'Locks when minimized' : 'Won’t lock when minimized'));
+$('#lock-on-hide').addEventListener('change', (e) => saveSetting({ lockOnHide: e.target.checked }, e.target.checked ? 'Locks when closed to the tray' : 'Won’t lock when closed to the tray'));
 $('#lock-change-btn').addEventListener('click', (e) => {
   const old = $('#lock-old').value;
   const next = $('#lock-change').value;

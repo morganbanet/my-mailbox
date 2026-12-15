@@ -65,6 +65,15 @@ pub struct Settings {
     pub perch: Option<String>,
     /// Lock after this many minutes unused (0 = only when asked). Only matters with a password.
     pub lock_after: Option<u32>,
+    /// Ask for the password each time My Mailbox starts (on unless you turn it off).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_on_start: Option<bool>,
+    /// Lock when the window is minimized.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_on_minimize: Option<bool>,
+    /// Lock when the window is closed to the tray.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_on_hide: Option<bool>,
     /// A folder of your choosing for the mail copies (None = the app's own folder).
     pub mail_root: Option<String>,
     /// You switched off starting with Windows (it's on unless you do).

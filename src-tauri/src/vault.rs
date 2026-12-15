@@ -50,6 +50,26 @@ impl Key {
     }
 }
 
+impl Key {
+    /// For remembering the key in Windows Credential Manager (when you don't want to be asked
+    /// for the password each time the app starts).
+    pub fn to_text(&self) -> String {
+        B64.encode(*self.0)
+    }
+
+    pub fn from_text(text: &str) -> Option<Key> {
+        let mut raw = B64.decode(text.trim()).ok()?;
+        if raw.len() != 32 {
+            raw.zeroize();
+            return None;
+        }
+        let mut key = Zeroizing::new([0u8; 32]);
+        key.copy_from_slice(&raw);
+        raw.zeroize();
+        Some(Key(key))
+    }
+}
+
 pub fn is_sealed(bytes: &[u8]) -> bool {
     bytes.starts_with(MAGIC)
 }

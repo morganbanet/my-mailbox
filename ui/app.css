@@ -1047,3 +1047,8 @@ input::-ms-reveal, input::-ms-clear { display: none; }
 }
 .rz-se:hover::after { opacity: .9; }
 :root.maximized .resize-zones { display: none; }
+
+
+/* an open dropdown sits above the cards after its own */
+.settings-card:has(.pick.open) { z-index: 20; }
+.field.lock-when { margin-bottom: 2px; }
