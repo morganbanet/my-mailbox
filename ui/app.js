@@ -61,6 +61,7 @@ async function makeApi() {
     resetCopy: () => call('reset_local_copy'),
     showMailFolder: () => call('show_mail_folder'),
     testBird: () => call('test_bird'),
+    refresh: (folderId) => call('refresh', { folderId }),
     unlock: (password) => call('unlock', { password }),
     lockNow: () => call('lock_now'),
     setLock: (password) => call('set_lock', { password }),
@@ -111,7 +112,7 @@ const state = {
   view: 'mail',
   copying: false,
   progress: null,
-  look: { theme: 'cafe', rounded: true, courier: 'robin', stripEmoji: false, sounds: true },
+  look: { theme: 'cafe', rounded: true, courier: 'robin', stripEmoji: false, hideSpamCount: false, sounds: true },
 };
 
 // ------------------------------------------------------------------------------------------
@@ -417,12 +418,18 @@ async function loadFolders() {
   renderFolders();
 }
 
+/** The unread count by a folder's name (Spam's can be switched off in Settings). */
+function countBadge(f) {
+  const n = f.id === 'spam' && state.look.hideSpamCount ? 0 : f.unread;
+  return `<span class="count ${n ? '' : 'zero'}">${n || '·'}</span>`;
+}
+
 function renderFolders() {
   $('#folders').innerHTML = state.folders
     .map((f) => `
       <button class="folder ${state.view === 'mail' && f.id === state.folderId ? 'active' : ''}" data-folder="${f.id}">
         ${icon(f.id)}<span>${esc(f.name)}</span><span class="dots"></span>
-        <span class="count ${f.unread ? '' : 'zero'}">${f.unread || '·'}</span>
+        ${countBadge(f)}
       </button>`)
     .join('');
 }
@@ -1220,10 +1227,39 @@ let refreshTimer;
 api.on('mail:changed', () => {
   if ($('#office').hidden) return;
   clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(() => {
+  refreshTimer = setTimeout(async () => {
     loadFolders();
-    loadList({ page: state.page, quiet: true });
+    await loadList({ page: state.page, quiet: true });
+    checkDone();
   }, 300);
+});
+
+// The refresh button: asks Gmail now, and spins until the list has been brought up to date.
+let checking = null;
+function checkDone(offline = false) {
+  if (!checking) return;
+  const { started, timer } = checking;
+  checking = null;
+  clearTimeout(timer);
+  // Spin a moment at least, so a quick answer still reads as "checked".
+  setTimeout(() => {
+    $('#refresh-btn').classList.remove('busy');
+    $('#refresh-btn').disabled = false;
+    if (offline) toast('Gmail can’t be reached right now; showing what’s on this computer.', 'error');
+  }, Math.max(0, 700 - (performance.now() - started)));
+}
+$('#refresh-btn').addEventListener('click', async () => {
+  if (checking) return;
+  const btn = $('#refresh-btn');
+  btn.classList.add('busy');
+  btn.disabled = true;
+  checking = { started: performance.now(), timer: setTimeout(() => checkDone(), 20000) };
+  try {
+    await api.refresh(state.folderId);
+  } catch (err) {
+    checkDone();
+    toast(err.message, 'error');
+  }
 });
 
 api.on('mail:status', (s) => setStatus(s === 'online'));
@@ -1293,6 +1329,7 @@ function fillSettings(s) {
   markChoice('#set-perch', s.perch || 'right');
   $('#set-rounded').checked = state.look.rounded !== false;
   $('#set-emoji').checked = !!state.look.stripEmoji;
+  $('#set-spam-count').checked = !state.look.hideSpamCount;
   $('#set-sounds').checked = state.look.sounds !== false;
   $$('.courier-pic').forEach((el) => {
     if (!el.firstChild) el.innerHTML = el.dataset.courier === 'none' ? NO_COURIER_PIC : courierSVG(el.dataset.courier, { withLetter: true, uid: `pick-${el.dataset.courier}` });
@@ -1829,6 +1866,12 @@ $('#set-rounded').addEventListener('change', (e) => {
   applyLook({ rounded: e.target.checked });
   saveSetting({ rounded: e.target.checked });
 });
+$('#set-spam-count').addEventListener('change', (e) => {
+  applyLook({ hideSpamCount: !e.target.checked });
+  renderFolders();
+  saveSetting({ hideSpamCount: !e.target.checked });
+});
+
 $('#set-emoji').addEventListener('change', (e) => {
   applyLook({ stripEmoji: e.target.checked });
   saveSetting({ stripEmoji: e.target.checked });
@@ -2224,7 +2267,10 @@ for (const id of ['#lock-set', '#lock-change-btn', '#lock-remove', '#set-passwor
   $(id)?.addEventListener('click', () => setTimeout(() => $$('input[data-pw]').forEach((i) => setShown(pwGroup(i), false)), 0));
 }
 
-api.on('sync:progress', (p) => renderSync(p));
+api.on('sync:progress', (p) => {
+  renderSync(p);
+  if (p.stage === 'offline') checkDone(true);
+});
 
 // ------------------------------------------------------------------------------------------
 // Start

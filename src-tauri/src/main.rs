@@ -788,6 +788,7 @@ fn get_settings(app: AppHandle, state: State<'_, AppState>) -> serde_json::Value
         "customFolder": settings.mail_root.is_some(),
         "sealed": matches!(&backend, Some(Backend::Gmail(m, _)) if m.store.is_sealed()),
         "stripEmoji": settings.strip_emoji.unwrap_or(false),
+        "hideSpamCount": settings.hide_spam_count.unwrap_or(false),
         "sounds": settings.sounds.unwrap_or(true),
         "demo": matches!(backend, Some(Backend::Demo(_))),
         "email": settings.email,
@@ -818,6 +819,7 @@ struct SettingsPatch {
     lock_on_minimize: Option<bool>,
     lock_on_hide: Option<bool>,
     strip_emoji: Option<bool>,
+    hide_spam_count: Option<bool>,
     sounds: Option<bool>,
 }
 
@@ -876,6 +878,9 @@ fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: SettingsPa
         }
         if let Some(e) = patch.strip_emoji {
             s.strip_emoji = Some(e);
+        }
+        if let Some(h) = patch.hide_spam_count {
+            s.hide_spam_count = Some(h);
         }
         if let Some(on) = patch.sounds {
             s.sounds = Some(on);
@@ -955,6 +960,7 @@ fn look(app: &AppHandle) -> serde_json::Value {
         "rounded": s.rounded.unwrap_or(true),
         "courier": s.courier.unwrap_or_else(|| "robin".into()),
         "stripEmoji": s.strip_emoji.unwrap_or(false),
+        "hideSpamCount": s.hide_spam_count.unwrap_or(false),
         "sounds": s.sounds.unwrap_or(true),
         "flyFrom": s.fly_from.clone().unwrap_or_else(|| "left".into()),
     })
@@ -1495,6 +1501,19 @@ async fn attachment_bytes(state: State<'_, AppState>, folder_id: String, uid: u3
 async fn attachment_html(state: State<'_, AppState>, folder_id: String, uid: u32, index: usize) -> Res<String> {
     let (name, bytes) = attachment_of(&state, &folder_id, uid, index).await?;
     blocking(move || preview::office_to_html(&name, &bytes)).await
+}
+
+/// The refresh button: ask Gmail about this folder (and the inbox) now, rather than waiting.
+/// The page hears back through `mail:changed` (or `sync:progress` going offline).
+#[tauri::command]
+fn refresh(app: AppHandle, state: State<'_, AppState>, folder_id: String) {
+    let backend = state.backend.lock().unwrap().clone();
+    match backend {
+        Some(Backend::Gmail(m, _)) => m.request_sync(&[folder_id.as_str(), "inbox"]),
+        _ => {
+            let _ = app.emit_to("main", "mail:changed", ());
+        }
+    }
 }
 
 #[tauri::command]
@@ -2181,7 +2200,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, sign_in, begin_demo, sign_out, folders, list, open, set_flag, move_letter, keep_letter, clipboard_text,
             send_letter, pick_files, save_attachment, open_link, ui_log,
-            get_settings, update_settings, change_password, reset_local_copy, show_mail_folder, test_bird,
+            get_settings, update_settings, change_password, reset_local_copy, show_mail_folder, test_bird, refresh,
             bird_hitbox, bird_clicked, bird_ready, bird_shoo, bird_gone,
             unlock, lock_now, set_lock, change_lock, remove_lock, forget_locked_copy, activity,
             move_mail_folder, move_mail_home, use_mail_folder, use_default_mail_folder, retry_storage,

@@ -54,7 +54,7 @@ it doesn't need admin rights.
 and install it:
 
 ```sh
-sudo apt install ./My-Mailbox_0.1.1_amd64.deb
+sudo apt install ./My-Mailbox_0.1.2_amd64.deb
 ```
 
 Then open My Mailbox from your apps. **Other Linux systems:** download `My-Mailbox_x.y.z_amd64.AppImage`,

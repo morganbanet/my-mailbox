@@ -265,6 +265,11 @@ input, textarea { font: inherit; color: inherit; }
 .stack { display: flex; flex-direction: column; min-height: 0; padding: 14px 0 0 8px; }
 .stack-head { padding: 4px 18px 8px 16px; }
 .stack-head h2 { margin: 0; font: 600 28px/1.1 var(--serif-display); color: var(--coffee); }
+.stack-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.refresh-btn { flex: none; margin-right: -6px; }
+.refresh-btn svg { width: 16px; height: 16px; stroke-linecap: round; stroke-linejoin: round; }
+.refresh-btn.busy svg { animation: spin-seal .9s linear infinite; }
+.refresh-btn:disabled { cursor: default; opacity: .55; }
 .stack-head p { margin: 2px 0 0; font: 19px/1.2 var(--hand); color: var(--ink-soft); }
 
 .envelopes {

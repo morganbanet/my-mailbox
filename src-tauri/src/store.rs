@@ -95,6 +95,8 @@ pub struct Settings {
     pub autostart_off: Option<bool>,
     /// Take emoji out of subjects and names in the lists.
     pub strip_emoji: Option<bool>,
+    /// Don't show how many unread letters are in Spam.
+    pub hide_spam_count: Option<bool>,
     /// Little sound effects in the app (on unless switched off).
     pub sounds: Option<bool>,
 }

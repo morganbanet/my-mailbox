@@ -23,6 +23,8 @@ const letters = [
 const summary = (l) => ({ uid: l.uid, from: l.from, to: [me], subject: l.subject, date: ago(l.at), seen: l.seen, flagged: l.flagged, hasAttachments: !!l.attachments?.length, kept: !!l.pinned || l.at < 4000, pinned: !!l.pinned });
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const mockHandlers = {};
+
 export function mockApi() {
   let signedIn = new URLSearchParams(location.search).has('office');
   const inFolder = (f) => letters.filter((l) => (f === 'starred' ? l.flagged : f === 'all' ? l.folder !== 'trash' : l.folder === f));
@@ -34,7 +36,7 @@ export function mockApi() {
     startDemo: async () => { signedIn = true; },
     signOut: async () => { signedIn = false; },
     folders: async () => [['inbox', 'Inbox'], ['starred', 'Starred'], ['sent', 'Sent'], ['drafts', 'Drafts'], ['all', 'All Mail'], ['spam', 'Spam'], ['trash', 'Trash']]
-      .map(([id, name]) => ({ id, name, unread: id === 'inbox' ? letters.filter((l) => l.folder === 'inbox' && !l.seen).length : 0 })),
+      .map(([id, name]) => ({ id, name, unread: id === 'inbox' ? letters.filter((l) => l.folder === 'inbox' && !l.seen).length : id === 'spam' ? 12 : 0 })),
     list: async (f, page, q) => {
       await delay(120);
       const items = inFolder(f).filter((l) => !q || `${l.subject} ${l.from.name}`.toLowerCase().includes(q.toLowerCase()));
@@ -63,6 +65,7 @@ export function mockApi() {
     resetCopy: async () => {},
     showMailFolder: async () => {},
     testBird: async () => {},
+    refresh: async () => { setTimeout(() => (mockHandlers['mail:changed'] || []).forEach((f) => f()), 900); },
     unlock: async (p) => { await delay(400); if (p !== 'letters') throw new Error('That isn’t the password.'); },
     lockNow: async () => {}, setLock: async () => { await delay(800); }, changeLock: async () => {}, removeLock: async () => {}, forgetLockedCopy: async () => {},
     activity: async () => {}, moveMailFolder: async () => null, moveMailHome: async () => 'Your letters now live on this PC',
@@ -74,7 +77,7 @@ export function mockApi() {
     attachmentHtml: async () => '<article class="doc"><h1>Brew guide</h1><p>Grind <strong>medium-fine</strong>, 15 g to 250 ml.</p><ul><li>Bloom 30 s</li><li>Pour slowly</li></ul><table><tr><td>Water</td><td>94 °C</td></tr></table></article>',
     openAttachment: async () => {},
     isMaximized: async () => false,
-    on: () => {},
+    on: (event, fn) => { (mockHandlers[event] ||= []).push(fn); },
     minimize: () => {},
     toggleMaximize: () => {},
     startResize: () => {},

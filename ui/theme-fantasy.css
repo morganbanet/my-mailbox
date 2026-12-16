@@ -157,6 +157,9 @@
 :root[data-theme="fantasy"] .settings-head h2 { color: var(--bone); font-variant: small-caps; letter-spacing: .04em; text-shadow: 0 2px 2px rgba(0,0,0,.6); }
 :root[data-theme="fantasy"] .stack-head p,
 :root[data-theme="fantasy"] .settings-head p { color: #b8a684; }
+:root[data-theme="fantasy"] .refresh-btn svg { stroke: #b8a684; }
+:root[data-theme="fantasy"] .refresh-btn:hover { background: rgba(220,196,138,.12); }
+:root[data-theme="fantasy"] .refresh-btn:hover svg { stroke: var(--gold-soft); }
 :root[data-theme="fantasy"] .stack-empty,
 :root[data-theme="fantasy"] .loading-note,
 :root[data-theme="fantasy"] .desk-empty,

@@ -129,7 +129,12 @@
 
     <section class="stack" id="stack">
       <header class="stack-head">
-        <h2 id="folder-title">Inbox</h2>
+        <div class="stack-title-row">
+          <h2 id="folder-title">Inbox</h2>
+          <button type="button" class="icon-btn refresh-btn" id="refresh-btn" title="Check for new mail" aria-label="Check for new mail">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"/><path d="M12.4 1.6v3.1H9.3"/></svg>
+          </button>
+        </div>
         <p id="folder-sub"></p>
       </header>
       <div class="envelopes" id="envelopes" tabindex="0"></div>
@@ -240,6 +245,7 @@
           </div>
           <label class="check"><input type="checkbox" id="set-rounded"><span>Rounded corners</span></label>
           <label class="check"><input type="checkbox" id="set-emoji"><span>Take emoji out of subjects and names</span></label>
+          <label class="check"><input type="checkbox" id="set-spam-count"><span>Show how many unread letters are in Spam</span></label>
           <label class="check"><input type="checkbox" id="set-sounds"><span>Sound effects (paper, wax seals, wings)</span></label>
         </div>
 
