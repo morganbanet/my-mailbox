@@ -704,6 +704,7 @@ function renderLetter() {
       ${kept === null ? '' : `<button class="ink-stamp ${pinned ? 'on' : ''}" data-act="keep" title="${pinned ? 'Always kept on this PC whatever its age. Click to hand it back to your keep setting' : 'Always keep this letter on this PC, even once it’s older than your keep setting'}">${stampIcon('keep')}${pinned ? 'Always kept' : 'Always keep'}</button>`}
     </div>
     <div class="sheet">
+      <div class="folds" aria-hidden="true"></div>
       <div class="sheet-postmark" aria-hidden="true">MY MAILBOX<br>${d.getDate()} ${MONTHS[d.getMonth()].toUpperCase()} ${d.getFullYear()}<br>${hm(d)}</div>
       <h1 class="sheet-subject">${esc(tidy(l.subject))}</h1>
       <dl class="sheet-head">

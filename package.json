@@ -1,6 +1,6 @@
 {
   "name": "my-mailbox",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "description": "A cozy Gmail client where a little bird delivers your mail.",
   "scripts": {
