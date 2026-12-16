@@ -387,11 +387,17 @@ input, textarea { font: inherit; color: inherit; }
   position: relative;
   padding: 44px 56px 46px;
   border-radius: calc(2px * var(--round));
-  background:
-    linear-gradient(180deg, transparent 33.1%, rgba(111,68,40,.06) 33.3%, rgba(255,255,255,.35) 33.6%, transparent 34%),
-    linear-gradient(180deg, transparent 66.4%, rgba(111,68,40,.06) 66.6%, rgba(255,255,255,.35) 66.9%, transparent 67.3%),
-    var(--grain), var(--fibers),
-    linear-gradient(180deg, #fdf9ef 0%, #f7efdd 100%);
+  /* Folded in three: two crisp creases (a shadow line with a lit edge under it, the same
+     size however long the letter) and the middle panel turned a shade from the light. */
+  --fold-ink: 111,68,40;
+  --fold-lit: 255,255,255;
+  --crease: linear-gradient(180deg, transparent 0, rgba(var(--fold-ink),.035) 5px, rgba(var(--fold-ink),.13) 6.5px,
+    rgba(var(--fold-lit),.7) 6.5px, rgba(var(--fold-lit),.45) 8px, transparent 12px);
+  --folds:
+    var(--crease) 0 33.333% / 100% 12px no-repeat,
+    var(--crease) 0 66.667% / 100% 12px no-repeat,
+    linear-gradient(180deg, transparent 33.333%, rgba(var(--fold-ink),.022) 33.333% 66.667%, transparent 66.667%);
+  background: var(--folds), var(--grain), var(--fibers), linear-gradient(180deg, #fdf9ef 0%, #f7efdd 100%);
   box-shadow: 0 1px 2px rgba(58,42,31,.12), 0 20px 40px -22px rgba(58,42,31,.55);
   user-select: text;
 }
