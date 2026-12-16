@@ -395,7 +395,8 @@ input, textarea { font: inherit; color: inherit; }
    email's own white backgrounds can't break them up), each fading in and out along its
    length and running a touch off level, like paper folded by hand. */
 .sheet { --fold-ink: 111,68,40; --fold-lit: 255,252,244; }
-.folds { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1; }
+.folds { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1;
+  transform: scaleY(-1); /* shadow above the crease, lit edge below: a valley, folded inwards */ }
 .folds::before, .folds::after { content: ""; position: absolute; inset: 0; }
 .folds::before { /* the shadow along each crease */
   background: rgb(var(--fold-ink)); opacity: .2; mix-blend-mode: multiply;
